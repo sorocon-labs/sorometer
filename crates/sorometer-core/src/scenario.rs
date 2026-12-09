@@ -134,6 +134,10 @@ pub struct Call {
     /// Seconds to move the ledger clock forward before each run.
     #[serde(default)]
     pub advance_seconds: u64,
+    /// Ledgers to advance the sequence number by before each run, applied after
+    /// `advance_seconds`.
+    #[serde(default)]
+    pub advance_ledgers: u32,
     #[serde(default)]
     pub expect: Expect,
 }
@@ -363,8 +367,32 @@ args = ["@bob", "@alice", "i128:10"]
         assert_eq!(s.tokens[0].mint["bob"], 1_000);
         assert_eq!(s.calls[0].repeat, 3);
         assert_eq!(s.calls[1].repeat, 1);
+        assert_eq!(s.calls[0].advance_ledgers, 0);
         assert_eq!(s.calls[1].expect, Expect::Ok);
         assert_eq!(s.ledger.timestamp, 1_700_000_000);
+    }
+
+    #[test]
+    fn parses_advance_ledgers() {
+        let s = Scenario::parse(
+            r#"
+accounts = ["alice"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "tick"
+contract = "usdc"
+function = "decimals"
+advance_seconds = 10
+advance_ledgers = 42
+"#,
+        )
+        .unwrap();
+        assert_eq!(s.calls[0].advance_seconds, 10);
+        assert_eq!(s.calls[0].advance_ledgers, 42);
     }
 
     #[test]

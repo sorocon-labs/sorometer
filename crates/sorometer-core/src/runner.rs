@@ -40,6 +40,8 @@ pub enum RunError {
     Arg(#[from] ArgError),
     #[error("call `{0}`: advance_seconds moves the ledger clock or sequence past its maximum")]
     ClockOverflow(String),
+    #[error("call `{0}`: advance_ledgers moves the ledger sequence past its maximum")]
+    LedgerOverflow(String),
 }
 
 /// The per-transaction Mainnet limits that ship with soroban-sdk. `source`
@@ -161,6 +163,15 @@ fn measure(
             };
             env.ledger().with_mut(|l| {
                 l.timestamp = timestamp;
+                l.sequence_number = sequence;
+            });
+        }
+        if call.advance_ledgers > 0 {
+            let ledger = env.ledger().get();
+            let Some(sequence) = ledger.sequence_number.checked_add(call.advance_ledgers) else {
+                return Err(RunError::LedgerOverflow(call.name.clone()));
+            };
+            env.ledger().with_mut(|l| {
                 l.sequence_number = sequence;
             });
         }
@@ -404,5 +415,88 @@ function = "boo"
             err.contains("can't read WASM for contract `ghost`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn advance_ledgers_moves_sequence_by_exact_amount() {
+        let scenario = Scenario::parse(
+            r#"
+accounts = ["alice"]
+
+[ledger]
+timestamp = 1_700_000_000
+sequence = 1_000
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "ledgers_only"
+contract = "usdc"
+function = "decimals"
+advance_ledgers = 42
+
+[[calls]]
+name = "combined"
+contract = "usdc"
+function = "decimals"
+advance_seconds = 10
+advance_ledgers = 7
+repeat = 2
+"#,
+        )
+        .unwrap();
+
+        let env = Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
+        env.mock_all_auths();
+        env.cost_estimate().disable_resource_limits();
+        env.ledger().set_timestamp(scenario.ledger.timestamp);
+        env.ledger().set_sequence_number(scenario.ledger.sequence);
+
+        let alice = Address::generate(&env);
+        let sac = env.register_stellar_asset_contract_v2(alice.clone());
+        let names = HashMap::from([
+            ("alice".to_string(), alice),
+            ("usdc".to_string(), sac.address()),
+        ]);
+
+        let m0 = measure(&env, &scenario.calls[0], &names).unwrap();
+        assert_eq!(m0.outcome, Outcome::Ok);
+        assert_eq!(env.ledger().sequence(), 1_042);
+        assert_eq!(env.ledger().timestamp(), 1_700_000_000);
+
+        // Each repeat adds advance_seconds (10s -> +2 ledgers) then advance_ledgers (+7) = +9 per run.
+        let m1 = measure(&env, &scenario.calls[1], &names).unwrap();
+        assert_eq!(m1.outcome, Outcome::Ok);
+        assert_eq!(env.ledger().sequence(), 1_042 + 18);
+        assert_eq!(env.ledger().timestamp(), 1_700_000_020);
+    }
+
+    #[test]
+    fn advance_ledgers_overflow_is_an_error() {
+        let scenario = Scenario::parse(
+            r#"
+accounts = ["alice"]
+
+[ledger]
+sequence = 1_000
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "overflow"
+contract = "usdc"
+function = "decimals"
+advance_ledgers = 4294967295
+"#,
+        )
+        .unwrap();
+        let err = run(&scenario).unwrap_err().to_string();
+        assert!(err.contains("call `overflow`: advance_ledgers"), "{err}");
     }
 }

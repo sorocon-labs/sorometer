@@ -24,6 +24,7 @@
 | `calls.args` | list of arguments | `[]` | Arguments |
 | `calls.repeat` | integer, at least 1 | `1` | Run this many times and measure the last run |
 | `calls.advance_seconds` | integer | `0` | Move the clock forward before each run (and the sequence by one ledger per five seconds) |
+| `calls.advance_ledgers` | integer | `0` | Advance the ledger sequence number directly before each run, applied after `advance_seconds` (so setting both `advance_seconds = 10` and `advance_ledgers = 7` advances the timestamp by 10 seconds and the sequence by `2 + 7 = 9` ledgers per run) |
 | `calls.expect` | `"ok"` or `"error"` | `"ok"` | With `"error"`, the call must fail and its failure path is measured |
 | `calls.expect_error` | text | | Implies `expect = "error"` and passes only if the failure message contains this text (for example `"Error(Contract, #3)"`). Cannot be combined with `expect = "ok"` |
 
