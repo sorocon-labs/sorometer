@@ -118,24 +118,62 @@ pub enum Expect {
     Error,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug)]
 pub struct Call {
     /// Unique name; budgets and baselines refer to the call by it.
     pub name: String,
     pub contract: String,
     pub function: String,
-    #[serde(default)]
     pub args: Vec<String>,
     /// Run the call this many times and measure the last run, so storage is
     /// in its steady state.
-    #[serde(default = "Call::default_repeat")]
     pub repeat: u32,
     /// Seconds to move the ledger clock forward before each run.
-    #[serde(default)]
     pub advance_seconds: u64,
-    #[serde(default)]
     pub expect: Expect,
+    /// Optional substring the failure message must contain; implies `expect = "error"`.
+    pub expect_error: Option<String>,
+    expect_explicit: Option<Expect>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCall {
+    name: String,
+    contract: String,
+    function: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default = "Call::default_repeat")]
+    repeat: u32,
+    #[serde(default)]
+    advance_seconds: u64,
+    #[serde(default)]
+    expect: Option<Expect>,
+    #[serde(default)]
+    expect_error: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for Call {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawCall::deserialize(deserializer)?;
+        let expect = raw.expect.unwrap_or(if raw.expect_error.is_some() {
+            Expect::Error
+        } else {
+            Expect::Ok
+        });
+        Ok(Call {
+            name: raw.name,
+            contract: raw.contract,
+            function: raw.function,
+            args: raw.args,
+            repeat: raw.repeat,
+            advance_seconds: raw.advance_seconds,
+            expect,
+            expect_error: raw.expect_error,
+            expect_explicit: raw.expect,
+        })
+    }
 }
 
 impl Call {
@@ -176,6 +214,10 @@ pub enum ScenarioError {
     InvalidFunction { call: String, function: String },
     #[error("call `{0}`: repeat must be at least 1")]
     ZeroRepeat(String),
+    #[error("call `{0}`: `expect_error` cannot be combined with `expect = \"ok\"`")]
+    ConflictingExpect(String),
+    #[error("call `{0}`: `expect_error` must not be empty")]
+    EmptyExpectError(String),
     #[error("the scenario has no calls")]
     NoCalls,
 }
@@ -292,6 +334,14 @@ impl Scenario {
             }
             if call.repeat == 0 {
                 return Err(ScenarioError::ZeroRepeat(call.name.clone()));
+            }
+            if let Some(ref pattern) = call.expect_error {
+                if call.expect_explicit == Some(Expect::Ok) {
+                    return Err(ScenarioError::ConflictingExpect(call.name.clone()));
+                }
+                if pattern.is_empty() {
+                    return Err(ScenarioError::EmptyExpectError(call.name.clone()));
+                }
             }
             check_args(format!("call `{}`", call.name), &call.args)?;
         }
@@ -470,5 +520,32 @@ function = "decimals"
             s.wasm_path(&s.contracts[0]),
             PathBuf::from("bench").join("counter.wasm")
         );
+    }
+
+    #[test]
+    fn parses_expect_error_and_rejects_conflict_with_expect_ok() {
+        let with_pattern = format!("{GOOD}\nexpect_error = \"Error(Contract, #3)\"\n");
+        let s = Scenario::parse(&with_pattern).unwrap();
+        assert_eq!(s.calls[1].expect, Expect::Error);
+        assert_eq!(
+            s.calls[1].expect_error.as_deref(),
+            Some("Error(Contract, #3)")
+        );
+
+        let with_error =
+            format!("{GOOD}\nexpect = \"error\"\nexpect_error = \"Error(Contract, #3)\"\n");
+        let s = Scenario::parse(&with_error).unwrap();
+        assert_eq!(s.calls[1].expect, Expect::Error);
+
+        let conflict = format!("{GOOD}\nexpect = \"ok\"\nexpect_error = \"Error(Contract, #3)\"\n");
+        let e = err(&conflict);
+        assert!(
+            e.contains("expect_error") && e.contains("expect = \"ok\""),
+            "{e}"
+        );
+
+        let empty = format!("{GOOD}\nexpect_error = \"\"\n");
+        let e = err(&empty);
+        assert!(e.contains("expect_error") && e.contains("empty"), "{e}");
     }
 }

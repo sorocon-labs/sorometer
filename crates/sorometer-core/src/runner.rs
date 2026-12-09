@@ -178,10 +178,23 @@ fn measure(
             Err(e) => Some(panic_message(e)),
         };
     }
-    let outcome = match (call.expect, failure) {
-        (Expect::Ok, None) | (Expect::Error, Some(_)) => Outcome::Ok,
-        (Expect::Ok, Some(message)) => Outcome::Error { message },
-        (Expect::Error, None) => Outcome::Error {
+    let outcome = match (call.expect, &call.expect_error, failure) {
+        (Expect::Ok, _, None) => Outcome::Ok,
+        (Expect::Ok, _, Some(message)) => Outcome::Error { message },
+        (Expect::Error, None, Some(_)) => Outcome::Ok,
+        (Expect::Error, Some(expected), Some(actual)) => {
+            if actual.contains(expected.as_str()) {
+                Outcome::Ok
+            } else {
+                Outcome::Error {
+                    message: format!("expected error containing `{expected}`, but got `{actual}`"),
+                }
+            }
+        }
+        (Expect::Error, Some(expected), None) => Outcome::Error {
+            message: format!("expected error containing `{expected}`, but the call succeeded"),
+        },
+        (Expect::Error, None, None) => Outcome::Error {
             message: "expected the call to fail, but it succeeded".into(),
         },
     };
@@ -404,5 +417,59 @@ function = "boo"
             err.contains("can't read WASM for contract `ghost`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn expect_error_matches_expected_and_rejects_other_error_or_success() {
+        let scenario = Scenario::parse(
+            r#"
+accounts = ["alice", "bob"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+mint = { alice = 1_000 }
+
+[[calls]]
+name = "matching_error"
+contract = "usdc"
+function = "transfer"
+args = ["@bob", "@alice", "i128:1"]
+expect_error = "Error(Contract, #10)"
+
+[[calls]]
+name = "different_error"
+contract = "usdc"
+function = "transfer"
+args = ["@bob", "@alice", "i128:1"]
+expect_error = "Error(Contract, #999)"
+
+[[calls]]
+name = "unexpected_success"
+contract = "usdc"
+function = "transfer"
+args = ["@alice", "@bob", "i128:1"]
+expect_error = "Error(Contract, #10)"
+"#,
+        )
+        .unwrap();
+        let report = run(&scenario).unwrap();
+        assert_eq!(report.get("matching_error").unwrap().outcome, Outcome::Ok);
+
+        match &report.get("different_error").unwrap().outcome {
+            Outcome::Error { message } => {
+                assert!(message.contains("Error(Contract, #999)"), "{message}");
+                assert!(message.contains("Error(Contract, #10)"), "{message}");
+            }
+            Outcome::Ok => panic!("different_error should have failed"),
+        }
+
+        match &report.get("unexpected_success").unwrap().outcome {
+            Outcome::Error { message } => {
+                assert!(message.contains("Error(Contract, #10)"), "{message}");
+                assert!(message.contains("succeeded"), "{message}");
+            }
+            Outcome::Ok => panic!("unexpected_success should have failed"),
+        }
     }
 }
