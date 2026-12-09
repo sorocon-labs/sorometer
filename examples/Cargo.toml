@@ -2,7 +2,7 @@
 # `stellar contract build` from this directory.
 [workspace]
 resolver = "2"
-members = ["counter", "notes"]
+members = ["counter", "notes", "vault"]
 
 [workspace.package]
 version = "0.1.0"

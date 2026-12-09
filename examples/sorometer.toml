@@ -18,6 +18,11 @@ wasm = "target/wasm32v1-none/release/sorometer_example_counter.wasm"
 name = "notes"
 wasm = "target/wasm32v1-none/release/sorometer_example_notes.wasm"
 
+[[contracts]]
+name = "vault"
+wasm = "target/wasm32v1-none/release/sorometer_example_vault.wasm"
+constructor = ["@xlm"]
+
 [[calls]]
 name = "counter first increment"
 contract = "counter"
@@ -61,3 +66,15 @@ name = "xlm transfer"
 contract = "xlm"
 function = "transfer"
 args = ["@alice", "@bob", "i128:10_000_000"]
+
+[[calls]]
+name = "vault deposit"
+contract = "vault"
+function = "deposit"
+args = ["@alice", "i128:1_000_000"]
+
+[[calls]]
+name = "vault withdraw"
+contract = "vault"
+function = "withdraw"
+args = ["@alice", "i128:500_000"]

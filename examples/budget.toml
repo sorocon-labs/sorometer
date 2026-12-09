@@ -9,3 +9,11 @@ write_entries = 1
 [calls."notes put 4 KB"]
 write_bytes = 5_000
 fee = 3_000_000
+
+[calls."vault deposit"]
+instructions = 5_000_000
+write_entries = 4
+
+[calls."vault withdraw"]
+instructions = 5_000_000
+write_entries = 4
