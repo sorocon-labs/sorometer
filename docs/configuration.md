@@ -105,3 +105,6 @@ The wildcard caps apply to calls without their own table. A named table fully re
 | `args` | none | Extra `sorometer run` flags |
 
 The action builds sorometer from its own checkout, runs the scenario and appends the Markdown report to the job summary.
+
+| `comment` | `"false"` | Post the Markdown report as a PR comment and update it in place on subsequent pushes (requires `permissions: { pull-requests: write }`) |
+| `github-token` | `${{ github.token }}` | GitHub token used when `comment: true` |
