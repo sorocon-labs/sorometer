@@ -6,8 +6,8 @@ use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
-    check, render_diff_sorted, render_findings, render_sorted, Budget, CheckOptions, Finding,
-    FindingKind, Format, Metric, Report, METRICS,
+    check, render_diff_sorted, render_fee_breakdown, render_findings, render_sorted, Budget,
+    CheckOptions, Finding, FindingKind, Format, Metric, Report, METRICS,
 };
 
 mod color;
@@ -55,6 +55,9 @@ struct CheckArgs {
     /// code is unchanged. Ignored with `--format json`.
     #[arg(short, long)]
     quiet: bool,
+    /// Print a second table breaking down each call's fee components (table and Markdown formats).
+    #[arg(long)]
+    fee_breakdown: bool,
 }
 
 #[derive(Subcommand)]
@@ -155,6 +158,23 @@ fn print_result(
     !findings.iter().any(|f| f.kind == FindingKind::Failure)
 }
 
+fn append_fee_breakdown(
+    mut rendered: String,
+    report: &Report,
+    format: Format,
+    sort_by: Option<Metric>,
+    fee_breakdown: bool,
+) -> String {
+    if fee_breakdown && format != Format::Json {
+        let breakdown = render_fee_breakdown(report, format, sort_by);
+        if !breakdown.is_empty() {
+            rendered.push_str("\n\n");
+            rendered.push_str(&breakdown);
+        }
+    }
+    rendered
+}
+
 fn report_and_check(
     report: &Report,
     options: &CheckOptions,
@@ -162,10 +182,19 @@ fn report_and_check(
     quiet: bool,
     human_bytes: bool,
     sort_by: Option<Metric>,
+    fee_breakdown: bool,
 ) -> bool {
     let findings = check(report, options);
     print_result(
-        || render_sorted(report, &findings, format, human_bytes, sort_by),
+        || {
+            append_fee_breakdown(
+                render_sorted(report, &findings, format, human_bytes, sort_by),
+                report,
+                format,
+                sort_by,
+                fee_breakdown,
+            )
+        },
         &findings,
         format,
         quiet,
@@ -215,6 +244,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 check.quiet,
                 check.human,
                 sort_by,
+                check.fee_breakdown,
             ))
         }
         Command::Compare {
@@ -234,7 +264,22 @@ fn run(cli: Cli) -> Result<bool, String> {
             };
             let findings = sorometer_report::check(&current, &options);
             Ok(print_result(
-                || render_diff_sorted(&baseline, &current, &findings, format, check.human, sort_by),
+                || {
+                    append_fee_breakdown(
+                        render_diff_sorted(
+                            &baseline,
+                            &current,
+                            &findings,
+                            format,
+                            check.human,
+                            sort_by,
+                        ),
+                        &current,
+                        format,
+                        sort_by,
+                        check.fee_breakdown,
+                    )
+                },
                 &findings,
                 format,
                 check.quiet,

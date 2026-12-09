@@ -293,6 +293,78 @@ pub fn render_sorted(
     out
 }
 
+/// Renders a secondary table breaking down each call's estimated fee (in
+/// stroops) into its individual components: instructions, disk reads, writes,
+/// read bytes, write bytes, events, persistent rent, temporary rent, and total.
+/// Returns an empty string for `Format::Json` (JSON already includes every fee
+/// component).
+pub fn render_fee_breakdown(report: &Report, format: Format, sort_by: Option<Metric>) -> String {
+    if format == Format::Json {
+        return String::new();
+    }
+    let headers: Vec<String> = [
+        "Call",
+        "Instructions",
+        "Disk reads",
+        "Writes",
+        "Read bytes",
+        "Write bytes",
+        "Events",
+        "Persistent rent",
+        "Temp rent",
+        "Total (stroops)",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+
+    let rows: Vec<Vec<String>> = ordered_measurements(report, sort_by)
+        .into_iter()
+        .map(|m| {
+            let mut row = vec![m.name.clone()];
+            match &m.outcome {
+                Outcome::Ok => {
+                    let f = &m.fee;
+                    row.extend(
+                        [
+                            f.instructions,
+                            f.disk_read_entries,
+                            f.write_entries,
+                            f.disk_read_bytes,
+                            f.write_bytes,
+                            f.contract_events,
+                            f.persistent_entry_rent,
+                            f.temporary_entry_rent,
+                            f.total,
+                        ]
+                        .into_iter()
+                        .map(thousands),
+                    );
+                }
+                Outcome::Error { .. } => {
+                    row.extend(std::iter::repeat_n("-".to_string(), 9));
+                }
+            }
+            row
+        })
+        .collect();
+
+    let mut out = match format {
+        Format::Table => {
+            let mut lines = vec!["Fee breakdown (stroops):".to_string()];
+            lines.extend(aligned(&headers, &rows));
+            lines
+        }
+        Format::Markdown => {
+            let mut lines = vec!["### Fee breakdown (stroops)".to_string(), String::new()];
+            lines.extend(markdown_table(&headers, &rows));
+            lines
+        }
+        Format::Json => unreachable!(),
+    };
+    out.join("\n")
+}
+
 // === Diffs
 
 /// A diff cell: the value alone when it did not change, otherwise
@@ -693,6 +765,62 @@ mod tests {
         assert!(
             out.find("expensive").unwrap() < out.find("cheap").unwrap(),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn fee_breakdown_renders_table_and_markdown() {
+        let mut m = measurement("swap", 100_000, 1_555);
+        m.fee = crate::model::Fee {
+            total: 1_555,
+            instructions: 100,
+            disk_read_entries: 200,
+            write_entries: 300,
+            disk_read_bytes: 50,
+            write_bytes: 75,
+            contract_events: 30,
+            persistent_entry_rent: 500,
+            temporary_entry_rent: 300,
+        };
+        let r = report(vec![m]);
+
+        let tbl = render_fee_breakdown(&r, Format::Table, None);
+        assert!(tbl.contains("Fee breakdown (stroops):"), "{tbl}");
+        assert!(tbl.contains("Persistent rent"), "{tbl}");
+        assert!(tbl.contains("swap"), "{tbl}");
+        assert!(tbl.contains("1,555"), "{tbl}");
+        assert!(tbl.contains("500"), "{tbl}");
+
+        let md = render_fee_breakdown(&r, Format::Markdown, None);
+        assert!(md.contains("### Fee breakdown (stroops)"), "{md}");
+        assert!(md.contains("| Call | Instructions | Disk reads |"), "{md}");
+        assert!(
+            md.contains("| swap | 100 | 200 | 300 | 50 | 75 | 30 | 500 | 300 | 1,555 |"),
+            "{md}"
+        );
+
+        assert_eq!(render_fee_breakdown(&r, Format::Json, None), "");
+    }
+
+    #[test]
+    fn fee_breakdown_shows_dashes_for_failed_calls_and_respects_sort() {
+        let mut failed = measurement("boom", 10, 10);
+        failed.outcome = Outcome::Error {
+            message: "trap".into(),
+        };
+        let r = report(vec![
+            measurement("small", 100, 10),
+            failed,
+            measurement("big", 5_000, 900),
+        ]);
+        let md = render_fee_breakdown(&r, Format::Markdown, Some(Metric::Fee));
+        assert!(
+            md.find("| big |").unwrap() < md.find("| small |").unwrap(),
+            "{md}"
+        );
+        assert!(
+            md.contains("| boom | - | - | - | - | - | - | - | - | - |"),
+            "{md}"
         );
     }
 }
