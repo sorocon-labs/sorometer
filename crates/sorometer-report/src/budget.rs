@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::model::{Metric, Outcome, Report, METRICS};
+use crate::model::{Limits, Metric, Outcome, Report, METRICS};
 
 // === Types
 
@@ -14,15 +14,50 @@ use crate::model::{Metric, Outcome, Report, METRICS};
 /// instructions = 2_000_000
 /// fee = 50_000
 /// ```
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default)]
 pub struct Budget {
-    #[serde(default)]
     pub calls: BTreeMap<String, CallBudget>,
 }
 
+/// A budget cap: either an absolute value in the metric's base unit, or a
+/// percentage of the network limit in `Report.limits`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cap {
+    Absolute(i64),
+    /// Percentage in hundredths of a percent (for example `50%` is `5_000`).
+    Percent(u64),
+}
+
+impl Cap {
+    /// Resolves this cap into an absolute value using the report's network limits.
+    pub fn resolve(self, metric: Metric, limits: &Limits) -> Option<i64> {
+        match self {
+            Cap::Absolute(v) => Some(v),
+            Cap::Percent(hundredths) => metric
+                .limit(limits)
+                .map(|limit| (i128::from(limit) * i128::from(hundredths) / 10_000) as i64),
+        }
+    }
+
+    fn describe(self, resolved: i64) -> String {
+        match self {
+            Cap::Absolute(_) => resolved.to_string(),
+            Cap::Percent(hundredths) => {
+                if hundredths % 100 == 0 {
+                    format!("{resolved} ({}% of limit)", hundredths / 100)
+                } else {
+                    let whole = hundredths / 100;
+                    let frac = format!("{:02}", hundredths % 100);
+                    let frac = frac.trim_end_matches('0');
+                    format!("{resolved} ({whole}.{frac}% of limit)")
+                }
+            }
+        }
+    }
+}
+
 /// Metric name to cap. Names are those of `Metric::name`.
-pub type CallBudget = BTreeMap<String, i64>;
+pub type CallBudget = BTreeMap<String, Cap>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,7 +164,7 @@ fn parse_cap_str(
     metric_name: &str,
     metric: Metric,
     raw: &str,
-) -> Result<i64, BudgetError> {
+) -> Result<Cap, BudgetError> {
     let trimmed = raw.trim();
     let invalid = |reason: String| BudgetError::InvalidCap {
         call: call.to_string(),
@@ -151,6 +186,19 @@ fn parse_cap_str(
         return Err(invalid("missing number".to_string()));
     }
 
+    if unit == "%" {
+        if metric == Metric::Fee {
+            return Err(invalid(
+                "percent caps are not valid for `fee`, which has no network limit".to_string(),
+            ));
+        }
+        let hundredths = parse_scaled_decimal(num_part, 100).map_err(invalid)?;
+        if hundredths > 10_000 {
+            return Err(invalid("percent cap must be at most 100%".to_string()));
+        }
+        return Ok(Cap::Percent(hundredths as u64));
+    }
+
     let scale: i128 = if unit.is_empty() {
         if num_part.contains('.') {
             return Err(invalid("unitless cap must be an integer".to_string()));
@@ -165,7 +213,7 @@ fn parse_cap_str(
             "MiB" => 1_048_576,
             _ => {
                 return Err(invalid(format!(
-                    "unit `{unit}` is not valid for byte metric `{metric_name}` (expected B, KB, KiB, MB or MiB)"
+                    "unit `{unit}` is not valid for byte metric `{metric_name}` (expected B, KB, KiB, MB, MiB or %)"
                 )));
             }
         }
@@ -181,11 +229,13 @@ fn parse_cap_str(
         }
     } else {
         return Err(invalid(format!(
-            "unit `{unit}` is not valid for `{metric_name}` (expected a plain integer, optionally with `_` separators)"
+            "unit `{unit}` is not valid for `{metric_name}` (expected a plain integer or %)"
         )));
     };
 
-    parse_scaled_decimal(num_part, scale).map_err(invalid)
+    parse_scaled_decimal(num_part, scale)
+        .map(Cap::Absolute)
+        .map_err(invalid)
 }
 
 impl Budget {
@@ -203,7 +253,7 @@ impl Budget {
                     });
                 };
                 let value = match raw_cap {
-                    RawCap::Int(v) => v,
+                    RawCap::Int(v) => Cap::Absolute(v),
                     RawCap::Str(s) => parse_cap_str(&call, &metric_name, metric, &s)?,
                 };
                 caps.insert(metric_name, value);
@@ -310,21 +360,29 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
             }
             for (name, cap) in caps {
                 let metric = Metric::from_name(name).expect("validated by Budget::parse");
+                let Some(limit_cap) = cap.resolve(metric, &report.limits) else {
+                    continue;
+                };
                 let value = metric.value(m);
-                if value > *cap {
+                if value > limit_cap {
+                    let cap_desc = cap.describe(limit_cap);
                     out.push(finding(
                         FindingKind::Failure,
-                        format!("`{}` {name} is {value}, over its budget of {cap}", m.name),
+                        format!(
+                            "`{}` {name} is {value}, over its budget of {cap_desc}",
+                            m.name
+                        ),
                     ));
                 } else if let Some(max_headroom) = options.max_headroom_pct {
-                    if *cap > 0 {
-                        let headroom = i128::from(*cap) - i128::from(value);
-                        if headroom * 100 > i128::from(*cap) * i128::from(max_headroom) {
-                            let headroom_pct = headroom * 100 / i128::from(*cap);
+                    if limit_cap > 0 {
+                        let headroom = i128::from(limit_cap) - i128::from(value);
+                        if headroom * 100 > i128::from(limit_cap) * i128::from(max_headroom) {
+                            let headroom_pct = headroom * 100 / i128::from(limit_cap);
+                            let cap_desc = cap.describe(limit_cap);
                             out.push(finding(
                                 FindingKind::Warning,
                                 format!(
-                                    "`{}` {name} is {value}, {headroom_pct}% below its budget of {cap} (max headroom {max_headroom}%)",
+                                    "`{}` {name} is {value}, {headroom_pct}% below its budget of {cap_desc} (max headroom {max_headroom}%)",
                                     m.name
                                 ),
                             ));
@@ -698,5 +756,76 @@ mod tests {
         assert_eq!(f[0].kind, FindingKind::Warning);
         assert!(f[0].message.starts_with("`a` fee is 1000"), "{f:?}");
         assert!(f[0].message.contains("10000"), "{f:?}");
+    }
+
+    #[test]
+    fn percent_caps_check_against_report_limits() {
+        let budget = Budget::parse(
+            r#"
+[calls."*"]
+instructions = "50%"
+
+[calls.tight]
+instructions = "12.5%"
+"#,
+        )
+        .unwrap();
+
+        let mut r = report(vec![
+            measurement("ok_call", 50_000_000, 1_000),
+            measurement("over_call", 50_000_001, 1_000),
+            measurement("tight", 12_500_001, 1_000),
+        ]);
+        r.limits.instructions = 100_000_000;
+
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                ..Default::default()
+            },
+        );
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert_eq!(f[0].kind, FindingKind::Failure);
+        assert!(
+            f[0].message.contains("`over_call`") && f[0].message.contains("50% of limit"),
+            "{f:?}"
+        );
+        assert_eq!(f[1].kind, FindingKind::Failure);
+        assert!(
+            f[1].message.contains("`tight`") && f[1].message.contains("12.5% of limit"),
+            "{f:?}"
+        );
+
+        r.limits.instructions = 200_000_000;
+        let f2 = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                ..Default::default()
+            },
+        );
+        assert!(f2.is_empty(), "{f2:?}");
+    }
+
+    #[test]
+    fn percent_caps_reject_fee_and_invalid_percentages() {
+        let fee_err = Budget::parse("[calls.a]\nfee = \"50%\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            fee_err.contains("fee") && fee_err.contains("no network limit"),
+            "{fee_err}"
+        );
+
+        let over_err = Budget::parse("[calls.a]\ninstructions = \"101%\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(over_err.contains("at most 100%"), "{over_err}");
+
+        let empty_err = Budget::parse("[calls.a]\ninstructions = \"%\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(empty_err.contains("missing number"), "{empty_err}");
     }
 }

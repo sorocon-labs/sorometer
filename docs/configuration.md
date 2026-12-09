@@ -62,6 +62,7 @@ Caps can be plain integers or strings with units:
 - Byte metrics (`mem_bytes`, `read_bytes`, `write_bytes`, `events_bytes`): `B`, `KB`, `KiB`, `MB`, or `MiB` (for example, `write_bytes = "64 KiB"`).
 - `fee`: `stroops` or `XLM` (1 XLM = 10,000,000 stroops; fractional XLM such as `fee = "0.5 XLM"` is supported).
 - Any metric: string integers with `_` separators (for example, `instructions = "2_000_000"`).
+- Any metric with a network limit: percentage of `Report.limits` (for example, `instructions = "50%"` or `write_bytes = "25.5%"`). Percent caps are rejected for `fee`, which has no network limit.
 - Units that do not match the metric (such as `fee = "4 KiB"`) are rejected.
 
 | Metric | Measures |

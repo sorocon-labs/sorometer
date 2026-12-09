@@ -8,7 +8,7 @@ pub mod budget;
 pub mod model;
 pub mod render;
 
-pub use budget::{check, Budget, CallBudget, CheckOptions, Finding, FindingKind};
+pub use budget::{check, Budget, CallBudget, Cap, CheckOptions, Finding, FindingKind};
 pub use model::{
     Fee, Limits, Measurement, Metric, Outcome, Report, ReportError, Resources, METRICS,
 };
