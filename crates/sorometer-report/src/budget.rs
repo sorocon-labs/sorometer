@@ -203,16 +203,36 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
             }
             for metric in METRICS {
                 let (old, new) = (metric.value(before), metric.value(m));
-                if new > old && (new - old) * 100 > old * options.tolerance_pct as i64 {
+                if new > old
+                    && (i128::from(new) - i128::from(old)) * 100
+                        > i128::from(old) * i128::from(options.tolerance_pct)
+                {
                     let pct = if old == 0 {
                         "new".to_string()
                     } else {
-                        format!("+{}%", (new - old) * 100 / old)
+                        format!(
+                            "+{}%",
+                            (i128::from(new) - i128::from(old)) * 100 / i128::from(old)
+                        )
                     };
                     out.push(finding(
                         FindingKind::Failure,
                         format!(
                             "`{}` {} went from {old} to {new} ({pct}), over the {}% tolerance",
+                            m.name,
+                            metric.name(),
+                            options.tolerance_pct
+                        ),
+                    ));
+                } else if old > 0
+                    && new < old
+                    && (i128::from(old) - i128::from(new)) * 100
+                        > i128::from(old) * i128::from(options.tolerance_pct) * 2
+                {
+                    out.push(finding(
+                        FindingKind::Warning,
+                        format!(
+                            "`{}` {} dropped from {old} to {new}, more than twice the {}% tolerance; consider refreshing the baseline",
                             m.name,
                             metric.name(),
                             options.tolerance_pct
@@ -402,7 +422,34 @@ mod tests {
             baseline: Some(&base),
             ..Default::default()
         };
-        assert!(check(&better, &opts).is_empty());
+        let findings = check(&better, &opts);
+        assert_eq!(failures(&findings), 0);
+        assert!(findings.iter().any(|finding| {
+            finding.kind == FindingKind::Warning
+                && finding.message.contains("refreshing the baseline")
+        }));
+    }
+
+    #[test]
+    fn only_large_improvements_suggest_refreshing_the_baseline() {
+        let base = report(vec![measurement("a", 1_000_000, 1_000)]);
+        let ten_percent = report(vec![measurement("a", 900_000, 900)]);
+        let eleven_percent = report(vec![measurement("a", 889_000, 889)]);
+        let opts = CheckOptions {
+            baseline: Some(&base),
+            tolerance_pct: 5,
+            ..Default::default()
+        };
+        assert!(check(&ten_percent, &opts).is_empty());
+        let findings = check(&eleven_percent, &opts);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings
+            .iter()
+            .all(|finding| finding.kind == FindingKind::Warning));
+        assert!(findings.iter().all(|finding| {
+            finding.message.contains("more than twice the 5% tolerance")
+                && finding.message.contains("refreshing the baseline")
+        }));
     }
 
     #[test]

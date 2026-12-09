@@ -82,7 +82,7 @@ The wildcard caps apply to calls without their own table. A named table fully re
 |---|---|---|
 | Network limits | A metric exceeds the Mainnet per-transaction limit. A warning at `--warn-at` percent (80) | `--warn-at` |
 | Budget | A metric exceeds its cap | `--budget` |
-| Baseline | A metric grew more than `--tolerance` percent (5) over the baseline report | `--baseline`, `--tolerance` |
+| Baseline | Fails if a metric grows more than `--tolerance` percent (5); warns to refresh the baseline if it drops by more than twice that tolerance | `--baseline`, `--tolerance` |
 | Errors | A call failed unexpectedly | `--allow-errors` turns this into a warning |
 
 ## Exit codes
