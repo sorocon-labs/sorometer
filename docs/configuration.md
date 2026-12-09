@@ -40,6 +40,8 @@ Names are shared between accounts, tokens and contracts, so each must be unique.
 | `string:` | `string:any text, even with: colons` |
 | `bytes:` | `bytes:0xdeadbeef` (hex, `0x` optional) |
 | `address:@name` or `@name` | `@alice` |
+| `vec:[...]` | `vec:[u32:1, u32:2]` or nested `vec:[vec:[symbol:a], string:"x, y"]` |
+| `map:{k => v, ...}` | `map:{symbol:alice => i128:100, symbol:bob => i128:200}` |
 | `void` | `void` |
 
 ## Budget file

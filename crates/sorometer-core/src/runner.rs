@@ -405,4 +405,41 @@ function = "boo"
             "{err}"
         );
     }
+
+    #[soroban_sdk::contract]
+    struct VecSumContract;
+
+    #[soroban_sdk::contractimpl]
+    impl VecSumContract {
+        pub fn sum(values: SorobanVec<u32>) -> u32 {
+            let mut total = 0u32;
+            for v in values.iter() {
+                total += v;
+            }
+            total
+        }
+    }
+
+    #[test]
+    fn invokes_contract_with_vec_argument() {
+        let env = Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
+        let contract = env.register(VecSumContract, ());
+        let call_args = args(
+            &env,
+            &["vec:[u32:10, u32:20, u32:12]".into()],
+            &HashMap::new(),
+        )
+        .unwrap();
+        let res = env
+            .try_invoke_contract::<u32, soroban_sdk::Error>(
+                &contract,
+                &Symbol::new(&env, "sum"),
+                call_args,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(res, 42);
+    }
 }

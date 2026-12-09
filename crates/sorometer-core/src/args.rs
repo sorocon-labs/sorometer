@@ -3,7 +3,10 @@
 
 use std::collections::HashMap;
 
-use soroban_sdk::{Address, Bytes, Env, IntoVal, String as SorobanString, Symbol, Val, I256, U256};
+use soroban_sdk::{
+    Address, Bytes, Env, IntoVal, Map as SorobanMap, String as SorobanString, Symbol, Val,
+    Vec as SorobanVec, I256, U256,
+};
 use thiserror::Error;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +27,8 @@ pub enum Arg {
     Bytes(Vec<u8>),
     /// A named account, token or contract from the scenario.
     Address(String),
+    Vec(Vec<Arg>),
+    Map(Vec<(Arg, Arg)>),
     Void,
 }
 
@@ -37,12 +42,21 @@ pub enum ArgError {
     InvalidValue { ty: &'static str, value: String },
     #[error("`{0}` is not a valid symbol: use at most 32 of a-z, A-Z, 0-9 and _")]
     InvalidSymbol(String),
+    #[error("invalid {ty}: {detail}")]
+    InvalidCollection { ty: &'static str, detail: String },
+    #[error("{ty} element {index}: {source}")]
+    Element {
+        ty: &'static str,
+        index: usize,
+        #[source]
+        source: Box<ArgError>,
+    },
     #[error("no account, token or contract named `{0}` in the scenario")]
     UnknownName(String),
 }
 
 const TYPES: &str =
-    "u32, i32, u64, i64, u128, i128, u256, i256, bool, symbol, string, bytes, address, void";
+    "u32, i32, u64, i64, u128, i128, u256, i256, bool, symbol, string, bytes, address, vec, map, void";
 
 fn number<T: std::str::FromStr>(ty: &'static str, value: &str) -> Result<T, ArgError> {
     value
@@ -154,8 +168,212 @@ fn hex(value: &str) -> Result<Vec<u8>, ArgError> {
         .collect()
 }
 
+fn unquote_string(value: &str) -> Result<String, ArgError> {
+    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+        let inner = &value[1..value.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.next() {
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some('n') => out.push('\n'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => {
+                        return Err(ArgError::InvalidValue {
+                            ty: "string",
+                            value: value.into(),
+                        });
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        Ok(out)
+    } else {
+        Ok(value.into())
+    }
+}
+
+fn split_top_level<'a>(ty: &'static str, inner: &'a str) -> Result<Vec<&'a str>, ArgError> {
+    let trimmed = inner.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut depth_sq = 0usize;
+    let mut depth_brace = 0usize;
+    let mut in_quotes = false;
+    let mut escape = false;
+
+    for (i, ch) in inner.char_indices() {
+        if in_quotes {
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_quotes = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_quotes = true,
+            '[' => depth_sq += 1,
+            ']' => {
+                if depth_sq == 0 {
+                    return Err(ArgError::InvalidCollection {
+                        ty,
+                        detail: "unexpected `]`".into(),
+                    });
+                }
+                depth_sq -= 1;
+            }
+            '{' => depth_brace += 1,
+            '}' => {
+                if depth_brace == 0 {
+                    return Err(ArgError::InvalidCollection {
+                        ty,
+                        detail: "unexpected `}`".into(),
+                    });
+                }
+                depth_brace -= 1;
+            }
+            ',' if depth_sq == 0 && depth_brace == 0 => {
+                parts.push(inner[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if in_quotes {
+        return Err(ArgError::InvalidCollection {
+            ty,
+            detail: "unterminated quoted string".into(),
+        });
+    }
+    if depth_sq != 0 || depth_brace != 0 {
+        return Err(ArgError::InvalidCollection {
+            ty,
+            detail: "unbalanced brackets".into(),
+        });
+    }
+    parts.push(inner[start..].trim());
+    Ok(parts)
+}
+
+fn split_map_entry(entry: &str) -> Option<(&str, &str)> {
+    let bytes = entry.as_bytes();
+    let mut depth_sq = 0usize;
+    let mut depth_brace = 0usize;
+    let mut in_quotes = false;
+    let mut escape = false;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_quotes {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                in_quotes = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => in_quotes = true,
+            b'[' => depth_sq += 1,
+            b']' => depth_sq = depth_sq.saturating_sub(1),
+            b'{' => depth_brace += 1,
+            b'}' => depth_brace = depth_brace.saturating_sub(1),
+            b'=' if depth_sq == 0
+                && depth_brace == 0
+                && i + 1 < bytes.len()
+                && bytes[i + 1] == b'>' =>
+            {
+                return Some((entry[..i].trim(), entry[i + 2..].trim()));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_vec(value: &str) -> Result<Vec<Arg>, ArgError> {
+    let trimmed = value.trim();
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or_else(|| ArgError::InvalidCollection {
+            ty: "vec",
+            detail: format!("expected `[...]` in `{value}`"),
+        })?;
+    let parts = split_top_level("vec", inner)?;
+    let mut out = Vec::with_capacity(parts.len());
+    for (index, part) in parts.into_iter().enumerate() {
+        if part.is_empty() {
+            return Err(ArgError::InvalidCollection {
+                ty: "vec",
+                detail: format!("empty element at index {index}"),
+            });
+        }
+        let arg = parse_arg(part).map_err(|source| ArgError::Element {
+            ty: "vec",
+            index,
+            source: Box::new(source),
+        })?;
+        out.push(arg);
+    }
+    Ok(out)
+}
+
+fn parse_map(value: &str) -> Result<Vec<(Arg, Arg)>, ArgError> {
+    let trimmed = value.trim();
+    let inner = trimmed
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .ok_or_else(|| ArgError::InvalidCollection {
+            ty: "map",
+            detail: format!("expected `{{...}}` in `{value}`"),
+        })?;
+    let parts = split_top_level("map", inner)?;
+    let mut out = Vec::with_capacity(parts.len());
+    for (index, part) in parts.into_iter().enumerate() {
+        let Some((k, v)) = split_map_entry(part) else {
+            return Err(ArgError::InvalidCollection {
+                ty: "map",
+                detail: format!("entry {index} (`{part}`) must use `key => value`"),
+            });
+        };
+        let key = parse_arg(k).map_err(|source| ArgError::Element {
+            ty: "map key",
+            index,
+            source: Box::new(source),
+        })?;
+        let val = parse_arg(v).map_err(|source| ArgError::Element {
+            ty: "map value",
+            index,
+            source: Box::new(source),
+        })?;
+        out.push((key, val));
+    }
+    Ok(out)
+}
+
 /// Parses one argument. `@name` is shorthand for `address:@name`.
 pub fn parse_arg(text: &str) -> Result<Arg, ArgError> {
+    let text = text.trim();
     if let Some(name) = text.strip_prefix('@') {
         return Ok(Arg::Address(name.into()));
     }
@@ -186,9 +404,11 @@ pub fn parse_arg(text: &str) -> Result<Arg, ArgError> {
         },
         "symbol" if is_symbol(value) => Arg::Symbol(value.into()),
         "symbol" => return Err(ArgError::InvalidSymbol(value.into())),
-        "string" => Arg::Str(value.into()),
+        "string" => Arg::Str(unquote_string(value)?),
         "bytes" => Arg::Bytes(hex(value)?),
         "address" => Arg::Address(value.strip_prefix('@').unwrap_or(value).into()),
+        "vec" => Arg::Vec(parse_vec(value)?),
+        "map" => Arg::Map(parse_map(value)?),
         other => return Err(ArgError::UnknownType(other.into())),
     })
 }
@@ -200,6 +420,32 @@ impl Arg {
         match self {
             Arg::Address(name) => Some(name),
             _ => None,
+        }
+    }
+
+    /// All scenario names referenced by this argument, including inside nested
+    /// vectors and maps.
+    pub fn names(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        self.collect_names(&mut out);
+        out
+    }
+
+    fn collect_names<'a>(&'a self, out: &mut Vec<&'a str>) {
+        match self {
+            Arg::Address(name) => out.push(name.as_str()),
+            Arg::Vec(items) => {
+                for item in items {
+                    item.collect_names(out);
+                }
+            }
+            Arg::Map(entries) => {
+                for (k, v) in entries {
+                    k.collect_names(out);
+                    v.collect_names(out);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -221,6 +467,20 @@ impl Arg {
                 .get(name)
                 .ok_or_else(|| ArgError::UnknownName(name.clone()))?
                 .into_val(env),
+            Arg::Vec(items) => {
+                let mut out = SorobanVec::new(env);
+                for item in items {
+                    out.push_back(item.to_val(env, names)?);
+                }
+                out.into_val(env)
+            }
+            Arg::Map(entries) => {
+                let mut out = SorobanMap::new(env);
+                for (k, v) in entries {
+                    out.set(k.to_val(env, names)?, v.to_val(env, names)?);
+                }
+                out.into_val(env)
+            }
             Arg::Void => ().into_val(env),
         })
     }
@@ -370,5 +630,74 @@ mod tests {
             Arg::Address("bob".into()).to_val(&env, &names),
             Err(ArgError::UnknownName(name)) if name == "bob"
         ));
+    }
+
+    #[test]
+    fn parses_nested_vectors_and_maps_with_quoted_strings() {
+        assert_eq!(parse_arg("vec:[]"), Ok(Arg::Vec(vec![])));
+        assert_eq!(parse_arg("map:{}"), Ok(Arg::Map(vec![])));
+        assert_eq!(
+            parse_arg(r#"vec:[u32:1, string:"a, b", vec:[symbol:ok, @alice]]"#),
+            Ok(Arg::Vec(vec![
+                Arg::U32(1),
+                Arg::Str("a, b".into()),
+                Arg::Vec(vec![Arg::Symbol("ok".into()), Arg::Address("alice".into())]),
+            ]))
+        );
+        assert_eq!(
+            parse_arg(r#"map:{symbol:a => u32:10, string:"k => 1" => vec:[@alice, bool:true]}"#),
+            Ok(Arg::Map(vec![
+                (Arg::Symbol("a".into()), Arg::U32(10)),
+                (
+                    Arg::Str("k => 1".into()),
+                    Arg::Vec(vec![Arg::Address("alice".into()), Arg::Bool(true)]),
+                ),
+            ]))
+        );
+        let parsed = parse_arg("map:{@alice => vec:[@bob]}").unwrap();
+        assert_eq!(parsed.names(), vec!["alice", "bob"]);
+    }
+
+    #[test]
+    fn rejects_invalid_collections_with_element_context() {
+        let err = parse_arg("vec:[u32:1, u32:nope]").unwrap_err().to_string();
+        assert!(err.contains("vec element 1"), "{err}");
+        assert!(err.contains("`nope` is not a valid u32"), "{err}");
+
+        let err = parse_arg("map:{symbol:a => u32:1, bad_entry}")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("entry 1"), "{err}");
+        assert!(err.contains("key => value"), "{err}");
+
+        let err = parse_arg("map:{symbol:a => bool:maybe}")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("map value element 0"), "{err}");
+    }
+
+    #[test]
+    fn converts_vec_and_map_to_host_values() {
+        let env = Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
+        let alice = Address::generate(&env);
+        let names = HashMap::from([("alice".to_string(), alice.clone())]);
+
+        let vec_val = parse_arg("vec:[u32:10, u32:20, u32:30]")
+            .unwrap()
+            .to_val(&env, &names)
+            .unwrap();
+        let host_vec = SorobanVec::<u32>::try_from_val(&env, &vec_val).unwrap();
+        assert_eq!(host_vec.len(), 3);
+        assert_eq!(host_vec.get(0), Some(10));
+        assert_eq!(host_vec.get(2), Some(30));
+
+        let map_val = parse_arg("map:{symbol:owner => @alice}")
+            .unwrap()
+            .to_val(&env, &names)
+            .unwrap();
+        let host_map = SorobanMap::<Symbol, Address>::try_from_val(&env, &map_val).unwrap();
+        assert_eq!(host_map.get(Symbol::new(&env, "owner")), Some(alice));
     }
 }

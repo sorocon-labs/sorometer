@@ -256,7 +256,7 @@ impl Scenario {
                     context: context.clone(),
                     source,
                 })?;
-                if let Some(name) = arg.name() {
+                for name in arg.names() {
                     if !addresses.contains(name) {
                         return Err(unknown(context.clone(), name));
                     }
@@ -433,6 +433,10 @@ function = "decimals"
             err(&GOOD.replace("contract = \"counter\"", "contract = \"nope\"")).contains("`nope`")
         );
         assert!(err(&GOOD.replace("\"@alice\"", "\"@carol\"")).contains("`carol`"));
+        assert!(err(&GOOD.replace("\"@alice\"", "\"vec:[@carol]\"")).contains("`carol`"));
+        assert!(
+            err(&GOOD.replace("\"@alice\"", "\"map:{symbol:k => @carol}\"")).contains("`carol`")
+        );
         assert!(err(&GOOD.replace("admin = \"alice\"", "admin = \"zed\"")).contains("`zed`"));
     }
 
