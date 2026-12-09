@@ -178,3 +178,22 @@ Contributions are welcome, including through [Drips Wave](https://www.drips.netw
 ## License
 
 [Apache-2.0](LICENSE)
+
+## Installing from crates.io
+
+Once a version tag (`v*`) is published, you can install the CLI directly from crates.io:
+
+```sh
+cargo install sorometer-cli --locked
+```
+
+Other Rust tools can also depend on the report model directly:
+
+```toml
+[dependencies]
+sorometer-report = "0.1"
+```
+
+### Publishing releases
+
+Tagging a release (`git tag vX.Y.Z && git push origin vX.Y.Z`) runs `.github/workflows/release.yml`, which builds release binaries and publishes the workspace crates to crates.io in dependency order (`sorometer-report`, `sorometer-core`, `sorometer-cli`) using the `CARGO_REGISTRY_TOKEN` repository secret.

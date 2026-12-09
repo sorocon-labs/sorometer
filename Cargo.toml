@@ -17,6 +17,10 @@ edition = "2021"
 rust-version = "1.91"
 license = "Apache-2.0"
 repository = "https://github.com/sorocon-labs/sorometer"
+homepage = "https://github.com/sorocon-labs/sorometer"
+readme = "README.md"
+keywords = ["stellar", "soroban", "profiling", "benchmark", "wasm"]
+categories = ["development-tools::profiling", "command-line-utilities"]
 
 [workspace.dependencies]
 sorometer-core = { path = "crates/sorometer-core", version = "0.1.0" }
