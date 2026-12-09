@@ -6,6 +6,7 @@
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
+| `include` | list of paths | `[]` | Other TOML files to merge `accounts`, `tokens`, `contracts` (and any `calls`) from, resolved relative to the including file. Contract `wasm` paths stay relative to the file that defined them; duplicate names and include cycles are rejected |
 | `accounts` | list of names | `[]` | Accounts to generate. Refer to them as `@name` |
 | `ledger.timestamp` | integer | `1700000000` | Ledger time at the start |
 | `ledger.sequence` | integer | `1000` | Ledger sequence at the start |

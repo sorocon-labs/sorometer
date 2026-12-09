@@ -16,6 +16,10 @@ use crate::args::{is_symbol, parse_arg, Arg, ArgError};
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
+    /// Other scenario files to merge setup (`accounts`, `tokens`, `contracts`)
+    /// from, resolved relative to this file.
+    #[serde(default)]
+    pub include: Vec<PathBuf>,
     #[serde(default)]
     pub ledger: LedgerSpec,
     /// Accounts to generate, referred to as `@name` in arguments.
@@ -26,6 +30,7 @@ pub struct Scenario {
     pub tokens: Vec<TokenSpec>,
     #[serde(default)]
     pub contracts: Vec<ContractSpec>,
+    #[serde(default)]
     pub calls: Vec<Call>,
     /// Directory the scenario was loaded from; WASM paths are relative to it.
     #[serde(skip)]
@@ -102,11 +107,14 @@ fn mint_amounts<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, i128
 #[serde(deny_unknown_fields)]
 pub struct ContractSpec {
     pub name: String,
-    /// Path to the contract WASM, relative to the scenario file.
+    /// Path to the contract WASM, relative to the scenario file that defined it.
     pub wasm: PathBuf,
     /// Constructor arguments, in the same `type:value` form as call arguments.
     #[serde(default)]
     pub constructor: Vec<String>,
+    /// Directory of the included file this contract came from, if any.
+    #[serde(skip)]
+    pub(crate) base_dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -178,24 +186,74 @@ pub enum ScenarioError {
     ZeroRepeat(String),
     #[error("the scenario has no calls")]
     NoCalls,
+    #[error("include cycle detected: {0}")]
+    IncludeCycle(String),
 }
 
 // === Loading
 
 impl Scenario {
     pub fn load(path: &Path) -> Result<Scenario, ScenarioError> {
+        let mut stack = Vec::new();
+        let scenario = Self::load_recursive(path, &mut stack)?;
+        scenario.validate()?;
+        Ok(scenario)
+    }
+
+    fn load_recursive(path: &Path, stack: &mut Vec<PathBuf>) -> Result<Scenario, ScenarioError> {
+        let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Some(pos) = stack.iter().position(|p| p == &canonical) {
+            let mut chain: Vec<String> = stack[pos..]
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect();
+            chain.push(canonical.display().to_string());
+            return Err(ScenarioError::IncludeCycle(chain.join(" -> ")));
+        }
         let text = fs::read_to_string(path).map_err(|source| ScenarioError::Read {
             path: path.into(),
             source,
         })?;
-        let mut scenario = Scenario::parse(&text).map_err(|e| match e {
-            ScenarioError::Parse { source, .. } => ScenarioError::Parse {
+        let mut scenario: Scenario =
+            toml::from_str(&text).map_err(|source| ScenarioError::Parse {
                 path: path.into(),
-                source,
-            },
-            other => other,
-        })?;
-        scenario.root = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                source: Box::new(source),
+            })?;
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        scenario.root = dir.clone();
+
+        stack.push(canonical);
+        let includes = std::mem::take(&mut scenario.include);
+        let mut merged_accounts = Vec::new();
+        let mut merged_tokens = Vec::new();
+        let mut merged_contracts = Vec::new();
+        let mut merged_calls = Vec::new();
+
+        for rel in includes {
+            let inc_path = dir.join(&rel);
+            let inc_dir = inc_path.parent().map(Path::to_path_buf).unwrap_or_default();
+            let mut included = Self::load_recursive(&inc_path, stack)?;
+            for contract in &mut included.contracts {
+                if contract.base_dir.is_none() {
+                    contract.base_dir = Some(inc_dir.clone());
+                }
+            }
+            merged_accounts.extend(included.accounts);
+            merged_tokens.extend(included.tokens);
+            merged_contracts.extend(included.contracts);
+            merged_calls.extend(included.calls);
+        }
+        stack.pop();
+
+        merged_accounts.extend(scenario.accounts);
+        merged_tokens.extend(scenario.tokens);
+        merged_contracts.extend(scenario.contracts);
+        merged_calls.extend(scenario.calls);
+
+        scenario.accounts = merged_accounts;
+        scenario.tokens = merged_tokens;
+        scenario.contracts = merged_contracts;
+        scenario.calls = merged_calls;
         Ok(scenario)
     }
 
@@ -211,7 +269,10 @@ impl Scenario {
     }
 
     pub fn wasm_path(&self, contract: &ContractSpec) -> PathBuf {
-        self.root.join(&contract.wasm)
+        match &contract.base_dir {
+            Some(dir) => dir.join(&contract.wasm),
+            None => self.root.join(&contract.wasm),
+        }
     }
 
     fn validate(&self) -> Result<(), ScenarioError> {
@@ -470,5 +531,106 @@ function = "decimals"
             s.wasm_path(&s.contracts[0]),
             PathBuf::from("bench").join("counter.wasm")
         );
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "sorometer-include-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn includes_merge_setup_and_resolve_wasm_relative_to_included_file() {
+        let dir = temp_dir("merge");
+        let shared = dir.join("shared");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(
+            shared.join("common.toml"),
+            r#"
+accounts = ["alice"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[contracts]]
+name = "counter"
+wasm = "../build/counter.wasm"
+"#,
+        )
+        .unwrap();
+        let main_path = dir.join("main.toml");
+        fs::write(
+            &main_path,
+            r#"
+include = ["shared/common.toml"]
+accounts = ["bob"]
+
+[[calls]]
+name = "inc"
+contract = "counter"
+function = "increment"
+args = ["@alice", "@bob"]
+"#,
+        )
+        .unwrap();
+
+        let s = Scenario::load(&main_path).unwrap();
+        assert_eq!(s.accounts, ["alice", "bob"]);
+        assert_eq!(s.tokens.len(), 1);
+        assert_eq!(s.contracts.len(), 1);
+        assert_eq!(
+            s.wasm_path(&s.contracts[0]),
+            shared.join("../build/counter.wasm")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn includes_reject_duplicate_names() {
+        let dir = temp_dir("dup");
+        fs::write(dir.join("common.toml"), "accounts = [\"alice\"]\n").unwrap();
+        let main_path = dir.join("main.toml");
+        fs::write(
+            &main_path,
+            r#"
+include = ["common.toml"]
+accounts = ["alice"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "dec"
+contract = "usdc"
+function = "decimals"
+"#,
+        )
+        .unwrap();
+
+        let err = Scenario::load(&main_path).unwrap_err().to_string();
+        assert!(err.contains("`alice` is used twice"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn includes_reject_cycles() {
+        let dir = temp_dir("cycle");
+        let a = dir.join("a.toml");
+        let b = dir.join("b.toml");
+        fs::write(&a, "include = [\"b.toml\"]\n").unwrap();
+        fs::write(&b, "include = [\"a.toml\"]\n").unwrap();
+
+        let err = Scenario::load(&a).unwrap_err().to_string();
+        assert!(err.contains("include cycle detected"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }
