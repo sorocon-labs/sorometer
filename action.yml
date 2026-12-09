@@ -109,6 +109,25 @@ runs:
         code=${PIPESTATUS[0]}
         set -e
         findings=$(grep -cE '^- (FAIL|warning): ' "$log" || true)
+        while IFS= read -r line; do
+          case "$line" in
+            "- FAIL: "*)
+              level=error
+              msg=${line#"- FAIL: "}
+              ;;
+            "- warning: "*)
+              level=warning
+              msg=${line#"- warning: "}
+              ;;
+            *)
+              continue
+              ;;
+          esac
+          msg=${msg//%/%25}
+          msg=${msg//$'\r'/%0D}
+          msg=${msg//$'\n'/%0A}
+          printf '::%s title=sorometer::%s\n' "$level" "$msg"
+        done < "$log"
         if [ "$code" -eq 0 ]; then failed=false; else failed=true; fi
         { echo "failed=$failed"; echo "findings=$findings"; } >> "$GITHUB_OUTPUT"
         exit "$code"
