@@ -73,6 +73,9 @@ enum Command {
         /// Report failing calls without failing the run.
         #[arg(long)]
         allow_errors: bool,
+        /// Warn when a measured value is below its budget cap by more than this share, in percent (1-100).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
+        max_headroom: Option<u32>,
         /// Append a total row summing each column across successful calls.
         #[arg(long)]
         totals: bool,
@@ -165,6 +168,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             baseline,
             budget,
             allow_errors,
+            max_headroom,
             totals,
             check,
         } => {
