@@ -49,6 +49,63 @@ pub struct Limits {
     pub contract_events_size_bytes: u32,
 }
 
+/// Why a custom network limits TOML file could not be loaded.
+#[derive(Debug, Error)]
+pub enum LimitsError {
+    #[error("limits file: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("limits file: `{field}` must be positive (got {value})")]
+    NonPositive { field: &'static str, value: i64 },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLimits {
+    source: Option<String>,
+    instructions: i64,
+    mem_bytes: i64,
+    disk_read_entries: u32,
+    write_entries: u32,
+    ledger_entries: u32,
+    disk_read_bytes: u32,
+    write_bytes: u32,
+    contract_events_size_bytes: u32,
+}
+
+impl Limits {
+    /// Parses custom per-transaction network limits from TOML.
+    /// `default_source` is used if the file does not set `source`.
+    pub fn from_toml(text: &str, default_source: &str) -> Result<Limits, LimitsError> {
+        let raw: RawLimits = toml::from_str(text)?;
+        if raw.instructions <= 0 {
+            return Err(LimitsError::NonPositive {
+                field: "instructions",
+                value: raw.instructions,
+            });
+        }
+        if raw.mem_bytes <= 0 {
+            return Err(LimitsError::NonPositive {
+                field: "mem_bytes",
+                value: raw.mem_bytes,
+            });
+        }
+        Ok(Limits {
+            source: raw
+                .source
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| default_source.to_string()),
+            instructions: raw.instructions,
+            mem_bytes: raw.mem_bytes,
+            disk_read_entries: raw.disk_read_entries,
+            write_entries: raw.write_entries,
+            ledger_entries: raw.ledger_entries,
+            disk_read_bytes: raw.disk_read_bytes,
+            write_bytes: raw.write_bytes,
+            contract_events_size_bytes: raw.contract_events_size_bytes,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Outcome {
@@ -305,5 +362,48 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("is not a sorometer report"), "{err}");
+    }
+
+    #[test]
+    fn limits_from_toml_parses_and_uses_default_source() {
+        let toml = r#"
+instructions = 100_000_000
+mem_bytes = 20_000_000
+disk_read_entries = 100
+write_entries = 100
+ledger_entries = 200
+disk_read_bytes = 100_000
+write_bytes = 66_000
+contract_events_size_bytes = 8_192
+"#;
+        let l = Limits::from_toml(toml, "custom.toml").unwrap();
+        assert_eq!(l.source, "custom.toml");
+        assert_eq!(l.instructions, 100_000_000);
+        assert_eq!(l.write_bytes, 66_000);
+
+        let with_src = format!("source = \"Stellar Testnet\"\n{toml}");
+        let l2 = Limits::from_toml(&with_src, "custom.toml").unwrap();
+        assert_eq!(l2.source, "Stellar Testnet");
+    }
+
+    #[test]
+    fn limits_from_toml_rejects_non_positive_and_unknown_fields() {
+        let bad = r#"
+instructions = 0
+mem_bytes = 20_000_000
+disk_read_entries = 100
+write_entries = 100
+ledger_entries = 200
+disk_read_bytes = 100_000
+write_bytes = 66_000
+contract_events_size_bytes = 8_192
+"#;
+        assert!(matches!(
+            Limits::from_toml(bad, "bad.toml"),
+            Err(LimitsError::NonPositive {
+                field: "instructions",
+                ..
+            })
+        ));
     }
 }

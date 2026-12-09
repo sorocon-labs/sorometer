@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
     check, render_diff_sorted, render_findings, render_sorted, Budget, CheckOptions, Finding,
-    FindingKind, Format, Metric, Report, METRICS,
+    FindingKind, Format, Limits, Metric, Report, METRICS,
 };
 
 mod color;
@@ -55,6 +55,9 @@ struct CheckArgs {
     /// code is unchanged. Ignored with `--format json`.
     #[arg(short, long)]
     quiet: bool,
+    /// Network limits to check against: `mainnet` (default) or a TOML file.
+    #[arg(long, default_value = "mainnet")]
+    limits: String,
 }
 
 #[derive(Subcommand)]
@@ -116,6 +119,19 @@ fn read_report(path: &PathBuf) -> Result<Report, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
     Report::from_json(&text).map_err(|e| format!("{} {e}", path.display()))
+}
+
+fn load_limits(spec: &str) -> Result<Option<Limits>, String> {
+    if spec == "mainnet" {
+        return Ok(None);
+    }
+    let path = PathBuf::from(spec);
+    let text = fs::read_to_string(&path)
+        .map_err(|e| format!("can't read limits file {}: {e}", path.display()))?;
+    let default_source = format!("custom limits ({})", path.display());
+    Limits::from_toml(&text, &default_source)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 fn format_of(name: &str) -> Result<Format, String> {
@@ -185,8 +201,12 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
+            let custom_limits = load_limits(&check.limits)?;
             let scenario = Scenario::load(&config).map_err(|e| e.to_string())?;
-            let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
+            let mut report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
+            if let Some(limits) = custom_limits {
+                report.limits = limits;
+            }
             if let Some(path) = &output {
                 let json = serde_json::to_string_pretty(&report).expect("reports always serialize");
                 fs::write(path, json + "\n")
@@ -224,8 +244,12 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
+            let custom_limits = load_limits(&check.limits)?;
             let baseline = read_report(&baseline)?;
-            let current = read_report(&current)?;
+            let mut current = read_report(&current)?;
+            if let Some(limits) = custom_limits {
+                current.limits = limits;
+            }
             let options = CheckOptions {
                 baseline: Some(&baseline),
                 tolerance_pct: check.tolerance,

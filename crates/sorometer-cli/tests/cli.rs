@@ -284,3 +284,43 @@ fn warn_at_outside_1_to_100_exits_2() {
         .unwrap();
     assert!(ok.success());
 }
+
+#[test]
+fn limits_flag_applies_custom_toml_and_records_source_in_report() {
+    let dir = scratch("custom_limits");
+    let config = dir.join("sorometer.toml");
+    let limits_path = dir.join("tight.toml");
+    let report_path = dir.join("report.json");
+    fs::write(&config, TRANSFER).unwrap();
+    fs::write(
+        &limits_path,
+        r#"
+source = "Tight CI Limits"
+instructions = 100
+mem_bytes = 41_943_040
+disk_read_entries = 200
+write_entries = 200
+ledger_entries = 400
+disk_read_bytes = 200_000
+write_bytes = 132_096
+contract_events_size_bytes = 16_384
+"#,
+    )
+    .unwrap();
+
+    let out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .arg("-o")
+        .arg(&report_path)
+        .arg("--limits")
+        .arg(&limits_path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Tight CI Limits"), "{stdout}");
+    assert!(stdout.contains("over the network limit of 100"), "{stdout}");
+    let json = fs::read_to_string(&report_path).unwrap();
+    assert!(json.contains("\"Tight CI Limits\""), "{json}");
+}

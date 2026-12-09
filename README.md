@@ -178,3 +178,7 @@ Contributions are welcome, including through [Drips Wave](https://www.drips.netw
 ## License
 
 [Apache-2.0](LICENSE)
+
+## Custom network limits
+
+Pass `--limits <file.toml>` (default `mainnet`) to check against Testnet, Futurenet, or custom stricter limits. Fetch current network limits with `stellar network settings --network testnet` and write a TOML file with the `Limits` fields (`source`, `instructions`, `mem_bytes`, `disk_read_entries`, `write_entries`, `ledger_entries`, `disk_read_bytes`, `write_bytes`, `contract_events_size_bytes`).

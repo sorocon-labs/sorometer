@@ -10,7 +10,7 @@ pub mod render;
 
 pub use budget::{check, Budget, CallBudget, CheckOptions, Finding, FindingKind};
 pub use model::{
-    Fee, Limits, Measurement, Metric, Outcome, Report, ReportError, Resources, METRICS,
+    Fee, Limits, LimitsError, Measurement, Metric, Outcome, Report, ReportError, Resources, METRICS,
 };
 pub use render::{
     render, render_diff, render_diff_sorted, render_diff_with_human_bytes, render_findings,
