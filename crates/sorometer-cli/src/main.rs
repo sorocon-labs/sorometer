@@ -190,6 +190,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 tolerance_pct: check.tolerance,
                 warn_at_pct: check.warn_at,
                 fail_on_error: !allow_errors,
+                max_headroom_pct: max_headroom,
             };
             Ok(report_and_check(
                 &report,
