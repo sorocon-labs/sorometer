@@ -6,8 +6,8 @@ use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
-    check, render_diff_sorted, render_findings, render_sorted, Budget, CheckOptions, Finding,
-    FindingKind, Format, Metric, Report, METRICS,
+    check, render_diff_sorted, render_findings, render_junit, render_sorted, Budget, CheckOptions,
+    Finding, FindingKind, Format, Metric, Report, METRICS,
 };
 
 mod color;
@@ -55,6 +55,9 @@ struct CheckArgs {
     /// code is unchanged. Ignored with `--format json`.
     #[arg(short, long)]
     quiet: bool,
+    /// Write JUnit XML test results to this file.
+    #[arg(long)]
+    junit: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -155,6 +158,18 @@ fn print_result(
     !findings.iter().any(|f| f.kind == FindingKind::Failure)
 }
 
+fn write_junit(
+    path: Option<&PathBuf>,
+    report: &Report,
+    findings: &[Finding],
+) -> Result<(), String> {
+    if let Some(path) = path {
+        let xml = render_junit(report, findings);
+        fs::write(path, xml).map_err(|e| format!("can't write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 fn report_and_check(
     report: &Report,
     options: &CheckOptions,
@@ -162,14 +177,16 @@ fn report_and_check(
     quiet: bool,
     human_bytes: bool,
     sort_by: Option<Metric>,
-) -> bool {
+    junit: Option<&PathBuf>,
+) -> Result<bool, String> {
     let findings = check(report, options);
-    print_result(
+    write_junit(junit, report, &findings)?;
+    Ok(print_result(
         || render_sorted(report, &findings, format, human_bytes, sort_by),
         &findings,
         format,
         quiet,
-    )
+    ))
 }
 
 fn run(cli: Cli) -> Result<bool, String> {
@@ -208,14 +225,15 @@ fn run(cli: Cli) -> Result<bool, String> {
                 fail_on_error: !allow_errors,
                 max_headroom_pct: max_headroom,
             };
-            Ok(report_and_check(
+            report_and_check(
                 &report,
                 &options,
                 format,
                 check.quiet,
                 check.human,
                 sort_by,
-            ))
+                check.junit.as_ref(),
+            )
         }
         Command::Compare {
             baseline,
@@ -233,6 +251,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 ..Default::default()
             };
             let findings = sorometer_report::check(&current, &options);
+            write_junit(check.junit.as_ref(), &current, &findings)?;
             Ok(print_result(
                 || render_diff_sorted(&baseline, &current, &findings, format, check.human, sort_by),
                 &findings,

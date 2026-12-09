@@ -284,3 +284,54 @@ fn warn_at_outside_1_to_100_exits_2() {
         .unwrap();
     assert!(ok.success());
 }
+
+#[test]
+fn junit_flag_writes_valid_xml_for_passing_and_failing_runs() {
+    let dir = scratch("junit");
+    let config = dir.join("sorometer.toml");
+    let budget = dir.join("budget.toml");
+    let junit_pass = dir.join("pass.xml");
+    let junit_fail = dir.join("fail.xml");
+    fs::write(&config, TRANSFER).unwrap();
+    fs::write(&budget, "[calls.transfer]\ninstructions = 1\n").unwrap();
+
+    let out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .arg("--junit")
+        .arg(&junit_pass)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let pass_xml = fs::read_to_string(&junit_pass).unwrap();
+    assert!(
+        pass_xml.contains("<testsuite name=\"sorometer\" tests=\"1\" failures=\"0\">"),
+        "{pass_xml}"
+    );
+    assert!(
+        pass_xml.contains("<testcase classname=\"usdc\" name=\"transfer\" />"),
+        "{pass_xml}"
+    );
+
+    let out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .arg("--budget")
+        .arg(&budget)
+        .arg("--junit")
+        .arg(&junit_fail)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let fail_xml = fs::read_to_string(&junit_fail).unwrap();
+    assert!(
+        fail_xml.contains("<testsuite name=\"sorometer\" tests=\"1\" failures=\"1\">"),
+        "{fail_xml}"
+    );
+    assert!(fail_xml.contains("<failure message="), "{fail_xml}");
+    assert!(fail_xml.contains("over its budget of 1"), "{fail_xml}");
+}

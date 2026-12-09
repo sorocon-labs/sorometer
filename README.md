@@ -178,3 +178,7 @@ Contributions are welcome, including through [Drips Wave](https://www.drips.netw
 ## License
 
 [Apache-2.0](LICENSE)
+
+## JUnit XML output
+
+Pass `--junit <file>` to `sorometer run` or `sorometer compare` to write a JUnit XML report with one `<testcase>` per call (failing whenever a call produces a failure finding) for GitLab, Jenkins, or Azure Pipelines.

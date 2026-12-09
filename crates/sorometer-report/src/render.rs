@@ -434,6 +434,80 @@ pub fn render_diff_sorted(
     out
 }
 
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Renders a report and its findings as JUnit XML with one `<testcase>` per
+/// measured call. A call fails when it has at least one `FindingKind::Failure`
+/// finding; all failure messages for that call are included as failure text.
+pub fn render_junit(report: &Report, findings: &[Finding]) -> String {
+    let mut per_call: Vec<(&crate::model::Measurement, Vec<&str>)> =
+        Vec::with_capacity(report.measurements.len());
+    let mut total_failures = 0usize;
+
+    for m in &report.measurements {
+        let prefix = format!("`{}` ", m.name);
+        let msgs: Vec<&str> = findings
+            .iter()
+            .filter(|f| f.kind == FindingKind::Failure && f.message.starts_with(&prefix))
+            .map(|f| f.message.as_str())
+            .collect();
+        if !msgs.is_empty() {
+            total_failures += 1;
+        }
+        per_call.push((m, msgs));
+    }
+
+    let mut out = String::new();
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.push_str(&format!(
+        "<testsuites tests=\"{}\" failures=\"{}\">\n",
+        per_call.len(),
+        total_failures
+    ));
+    out.push_str(&format!(
+        "  <testsuite name=\"sorometer\" tests=\"{}\" failures=\"{}\">\n",
+        per_call.len(),
+        total_failures
+    ));
+
+    for (m, msgs) in per_call {
+        let classname = xml_escape(&m.contract);
+        let name = xml_escape(&m.name);
+        if msgs.is_empty() {
+            out.push_str(&format!(
+                "    <testcase classname=\"{classname}\" name=\"{name}\" />\n"
+            ));
+        } else {
+            let summary = xml_escape(msgs[0]);
+            let body = xml_escape(&msgs.join("\n"));
+            out.push_str(&format!(
+                "    <testcase classname=\"{classname}\" name=\"{name}\">\n"
+            ));
+            out.push_str(&format!(
+                "      <failure message=\"{summary}\">{body}</failure>\n"
+            ));
+            out.push_str("    </testcase>\n");
+        }
+    }
+
+    out.push_str("  </testsuite>\n");
+    out.push_str("</testsuites>\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -694,5 +768,69 @@ mod tests {
             out.find("expensive").unwrap() < out.find("cheap").unwrap(),
             "{out}"
         );
+    }
+
+    #[test]
+    fn junit_represents_passing_and_failing_calls() {
+        let r = report(vec![
+            measurement("inc_ok", 100, 10),
+            measurement("inc_slow", 500_000_000, 50),
+        ]);
+        let findings = vec![
+            Finding {
+                kind: FindingKind::Warning,
+                message: "`inc_ok` uses 80% of the instructions limit".into(),
+            },
+            Finding {
+                kind: FindingKind::Failure,
+                message:
+                    "`inc_slow` uses 500000000 instructions, over the network limit of 400000000"
+                        .into(),
+            },
+            Finding {
+                kind: FindingKind::Failure,
+                message: "`inc_slow` fee is 50, over its budget of 20".into(),
+            },
+        ];
+        let xml = render_junit(&r, &findings);
+        assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"));
+        assert!(
+            xml.contains("<testsuite name=\"sorometer\" tests=\"2\" failures=\"1\">"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<testcase classname=\"counter\" name=\"inc_ok\" />"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<testcase classname=\"counter\" name=\"inc_slow\">"),
+            "{xml}"
+        );
+        assert!(xml.contains("<failure message="), "{xml}");
+        assert!(
+            xml.contains("over the network limit of 400000000\n`inc_slow` fee is 50"),
+            "{xml}"
+        );
+    }
+
+    #[test]
+    fn junit_escapes_xml_special_characters() {
+        let mut m = measurement("a < b & \"c\"", 10, 10);
+        m.contract = "dex's & <pool>".into();
+        let r = report(vec![m]);
+        let findings = vec![Finding {
+            kind: FindingKind::Failure,
+            message: "`a < b & \"c\"` failed: x < 1 & y > 2".into(),
+        }];
+        let xml = render_junit(&r, &findings);
+        assert!(
+            xml.contains("classname=\"dex&apos;s &amp; &lt;pool&gt;\""),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("name=\"a &lt; b &amp; &quot;c&quot;\""),
+            "{xml}"
+        );
+        assert!(xml.contains("x &lt; 1 &amp; y &gt; 2"), "{xml}");
     }
 }
