@@ -9,6 +9,9 @@
 | `accounts` | list of names | `[]` | Accounts to generate. Refer to them as `@name` |
 | `ledger.timestamp` | integer | `1700000000` | Ledger time at the start |
 | `ledger.sequence` | integer | `1000` | Ledger sequence at the start |
+| `ledger.min_persistent_entry_ttl` | integer | `2073600` | Minimum TTL (in ledgers) for new persistent and instance entries (Mainnet default, ~120 days) |
+| `ledger.min_temp_entry_ttl` | integer | `16` | Minimum TTL (in ledgers) for new temporary entries (Mainnet default) |
+| `ledger.max_entry_ttl` | integer | `6312000` | Maximum TTL (in ledgers) for any entry (Mainnet default, ~1 year). Both minimums must be `>= 1` and `<= max_entry_ttl` |
 | `[[tokens]]` | table | | A Stellar Asset Contract. Needs no WASM |
 | `tokens.name` | name | required | Refer to it as `@name`, or use it as a call's `contract` |
 | `tokens.admin` | account name | required | Must be listed in `accounts` |

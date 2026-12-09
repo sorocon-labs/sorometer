@@ -91,6 +91,12 @@ pub fn run(scenario: &Scenario) -> Result<Report, RunError> {
     env.cost_estimate().disable_resource_limits();
     env.ledger().set_timestamp(scenario.ledger.timestamp);
     env.ledger().set_sequence_number(scenario.ledger.sequence);
+    env.ledger()
+        .set_min_persistent_entry_ttl(scenario.ledger.min_persistent_entry_ttl);
+    env.ledger()
+        .set_min_temp_entry_ttl(scenario.ledger.min_temp_entry_ttl);
+    env.ledger()
+        .set_max_entry_ttl(scenario.ledger.max_entry_ttl);
 
     let mut names: HashMap<String, Address> = HashMap::new();
     for account in &scenario.accounts {
@@ -382,6 +388,49 @@ repeat = {repeat}
         // A large but representable step still runs.
         let ok = run(&scenario(86_400 * 365, 2)).unwrap();
         assert_eq!(ok.measurements[0].outcome, Outcome::Ok);
+    }
+
+    #[test]
+    fn longer_min_persistent_ttl_increases_rent_for_new_entry() {
+        let make = |min_persistent_ttl: u32| {
+            Scenario::parse(&format!(
+                r#"
+accounts = ["alice", "bob"]
+
+[ledger]
+min_persistent_entry_ttl = {min_persistent_ttl}
+min_temp_entry_ttl = 16
+max_entry_ttl = 6_312_000
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+mint = {{ alice = 1_000_000 }}
+
+[[calls]]
+name = "first_transfer"
+contract = "usdc"
+function = "transfer"
+args = ["@alice", "@bob", "i128:100"]
+"#
+            ))
+            .unwrap()
+        };
+
+        let short_ttl = run(&make(4_096)).unwrap();
+        let mainnet_ttl = run(&make(2_073_600)).unwrap();
+
+        let short_m = &short_ttl.measurements[0];
+        let mainnet_m = &mainnet_ttl.measurements[0];
+        assert_eq!(short_m.outcome, Outcome::Ok);
+        assert_eq!(mainnet_m.outcome, Outcome::Ok);
+        assert!(
+            mainnet_m.fee.persistent_entry_rent > short_m.fee.persistent_entry_rent,
+            "expected mainnet min_persistent_entry_ttl rent ({}) > short ttl rent ({})",
+            mainnet_m.fee.persistent_entry_rent,
+            short_m.fee.persistent_entry_rent
+        );
+        assert!(mainnet_m.fee.total > short_m.fee.total);
     }
 
     #[test]

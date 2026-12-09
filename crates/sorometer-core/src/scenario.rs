@@ -39,14 +39,47 @@ pub struct LedgerSpec {
     pub timestamp: u64,
     #[serde(default = "LedgerSpec::default_sequence")]
     pub sequence: u32,
+    /// Minimum TTL (in ledgers) for newly created persistent and instance entries.
+    /// Defaults to Stellar Mainnet's state archival setting (2,073,600 ledgers,
+    /// ~120 days; source: Stellar Developer Docs "Smart contract state archival",
+    /// https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival).
+    #[serde(default = "LedgerSpec::default_min_persistent_entry_ttl")]
+    pub min_persistent_entry_ttl: u32,
+    /// Minimum TTL (in ledgers) for newly created temporary entries.
+    /// Defaults to Stellar Mainnet's state archival setting (16 ledgers;
+    /// source: Stellar Developer Docs / soroban-sdk 30 `default_ledger_info`).
+    #[serde(default = "LedgerSpec::default_min_temp_entry_ttl")]
+    pub min_temp_entry_ttl: u32,
+    /// Maximum TTL (in ledgers) any entry can be extended to from the current ledger.
+    /// Defaults to Stellar Mainnet's state archival setting (6,312,000 ledgers,
+    /// ~1 year; source: Stellar Developer Docs / soroban-sdk 30 `default_ledger_info`).
+    #[serde(default = "LedgerSpec::default_max_entry_ttl")]
+    pub max_entry_ttl: u32,
 }
 
 impl LedgerSpec {
+    /// Mainnet minimum TTL for persistent/instance entries (~120 days at ~5s/ledger).
+    /// Source: https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival
+    pub const DEFAULT_MIN_PERSISTENT_ENTRY_TTL: u32 = 2_073_600;
+    /// Mainnet minimum TTL for temporary entries (16 ledgers).
+    pub const DEFAULT_MIN_TEMP_ENTRY_TTL: u32 = 16;
+    /// Mainnet maximum TTL for any entry (~1 year at ~5s/ledger).
+    pub const DEFAULT_MAX_ENTRY_TTL: u32 = 6_312_000;
+
     fn default_timestamp() -> u64 {
         1_700_000_000
     }
     fn default_sequence() -> u32 {
         1_000
+    }
+    fn default_min_persistent_entry_ttl() -> u32 {
+        Self::DEFAULT_MIN_PERSISTENT_ENTRY_TTL
+    }
+    fn default_min_temp_entry_ttl() -> u32 {
+        Self::DEFAULT_MIN_TEMP_ENTRY_TTL
+    }
+    fn default_max_entry_ttl() -> u32 {
+        Self::DEFAULT_MAX_ENTRY_TTL
     }
 }
 
@@ -55,6 +88,9 @@ impl Default for LedgerSpec {
         LedgerSpec {
             timestamp: Self::default_timestamp(),
             sequence: Self::default_sequence(),
+            min_persistent_entry_ttl: Self::default_min_persistent_entry_ttl(),
+            min_temp_entry_ttl: Self::default_min_temp_entry_ttl(),
+            max_entry_ttl: Self::default_max_entry_ttl(),
         }
     }
 }
@@ -178,6 +214,14 @@ pub enum ScenarioError {
     ZeroRepeat(String),
     #[error("the scenario has no calls")]
     NoCalls,
+    #[error("ledger.{field} must be at least 1")]
+    ZeroLedgerTtl { field: &'static str },
+    #[error("ledger.{field} ({value}) cannot exceed ledger.max_entry_ttl ({max})")]
+    LedgerTtlExceedsMax {
+        field: &'static str,
+        value: u32,
+        max: u32,
+    },
 }
 
 // === Loading
@@ -215,6 +259,35 @@ impl Scenario {
     }
 
     fn validate(&self) -> Result<(), ScenarioError> {
+        if self.ledger.max_entry_ttl == 0 {
+            return Err(ScenarioError::ZeroLedgerTtl {
+                field: "max_entry_ttl",
+            });
+        }
+        if self.ledger.min_persistent_entry_ttl == 0 {
+            return Err(ScenarioError::ZeroLedgerTtl {
+                field: "min_persistent_entry_ttl",
+            });
+        }
+        if self.ledger.min_temp_entry_ttl == 0 {
+            return Err(ScenarioError::ZeroLedgerTtl {
+                field: "min_temp_entry_ttl",
+            });
+        }
+        if self.ledger.min_persistent_entry_ttl > self.ledger.max_entry_ttl {
+            return Err(ScenarioError::LedgerTtlExceedsMax {
+                field: "min_persistent_entry_ttl",
+                value: self.ledger.min_persistent_entry_ttl,
+                max: self.ledger.max_entry_ttl,
+            });
+        }
+        if self.ledger.min_temp_entry_ttl > self.ledger.max_entry_ttl {
+            return Err(ScenarioError::LedgerTtlExceedsMax {
+                field: "min_temp_entry_ttl",
+                value: self.ledger.min_temp_entry_ttl,
+                max: self.ledger.max_entry_ttl,
+            });
+        }
         if self.calls.is_empty() {
             return Err(ScenarioError::NoCalls);
         }
@@ -460,6 +533,38 @@ function = "decimals"
     #[test]
     fn requires_calls() {
         assert!(err("accounts = []\ncalls = []\n").contains("no calls"));
+    }
+
+    #[test]
+    fn ledger_ttl_defaults_match_mainnet() {
+        let s = Scenario::parse(GOOD).unwrap();
+        assert_eq!(
+            s.ledger.min_persistent_entry_ttl,
+            LedgerSpec::DEFAULT_MIN_PERSISTENT_ENTRY_TTL
+        );
+        assert_eq!(
+            s.ledger.min_temp_entry_ttl,
+            LedgerSpec::DEFAULT_MIN_TEMP_ENTRY_TTL
+        );
+        assert_eq!(s.ledger.max_entry_ttl, LedgerSpec::DEFAULT_MAX_ENTRY_TTL);
+    }
+
+    #[test]
+    fn rejects_invalid_ledger_ttls() {
+        let base = "accounts = [\"alice\"]\n\n[[tokens]]\nname = \"usdc\"\nadmin = \"alice\"\n\n[[calls]]\nname = \"dec\"\ncontract = \"usdc\"\nfunction = \"decimals\"\n";
+        let min_gt_max =
+            format!("{base}\n[ledger]\nmin_persistent_entry_ttl = 1000\nmax_entry_ttl = 500\n");
+        assert!(err(&min_gt_max).contains("min_persistent_entry_ttl (1000) cannot exceed"));
+
+        let temp_gt_max =
+            format!("{base}\n[ledger]\nmin_persistent_entry_ttl = 100\nmin_temp_entry_ttl = 600\nmax_entry_ttl = 500\n");
+        assert!(err(&temp_gt_max).contains("min_temp_entry_ttl (600) cannot exceed"));
+
+        let zero_min = format!("{base}\n[ledger]\nmin_persistent_entry_ttl = 0\n");
+        assert!(err(&zero_min).contains("ledger.min_persistent_entry_ttl must be at least 1"));
+
+        let zero_max = format!("{base}\n[ledger]\nmax_entry_ttl = 0\n");
+        assert!(err(&zero_max).contains("ledger.max_entry_ttl must be at least 1"));
     }
 
     #[test]
