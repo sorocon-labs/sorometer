@@ -67,6 +67,48 @@ fn panic_message(e: Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "the host panicked".into())
 }
 
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let take = max_chars.saturating_sub(3);
+    let mut out: String = text.chars().take(take).collect();
+    out.push_str("...");
+    out
+}
+
+/// Condenses a Soroban host panic dump to the contract/host error code plus
+/// setup context (constructor arguments or mint target), keeping the full
+/// `RunError` message under 300 characters.
+fn summarize_setup_panic(raw: &str, context: &str, max_message_chars: usize) -> String {
+    let summary = raw
+        .lines()
+        .find_map(|line| {
+            let trimmed = line.trim();
+            if let Some(idx) = trimmed.find("Error(") {
+                let slice = &trimmed[idx..];
+                if let Some(end) = slice.find(')') {
+                    return Some(slice[..=end].to_string());
+                }
+            }
+            None
+        })
+        .or_else(|| {
+            raw.lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(|line| line.strip_prefix("HostError: ").unwrap_or(line).to_string())
+        })
+        .unwrap_or_else(|| "the host panicked".into());
+
+    let combined = if context.is_empty() {
+        summary
+    } else {
+        format!("{summary} ({context})")
+    };
+    truncate_chars(&combined, max_message_chars)
+}
+
 fn args(
     env: &Env,
     texts: &[String],
@@ -101,9 +143,16 @@ pub fn run(scenario: &Scenario) -> Result<Report, RunError> {
         let client = StellarAssetClient::new(&env, &sac.address());
         for (holder, amount) in &token.mint {
             catch_unwind(AssertUnwindSafe(|| client.mint(&names[holder], amount))).map_err(
-                |e| RunError::Mint {
-                    token: token.name.clone(),
-                    message: panic_message(e),
+                |e| {
+                    let prefix_len = format!("minting token `{}` failed: ", token.name)
+                        .chars()
+                        .count();
+                    let budget = 299usize.saturating_sub(prefix_len);
+                    let ctx = format!("holder: @{holder}, amount: {amount}");
+                    RunError::Mint {
+                        token: token.name.clone(),
+                        message: summarize_setup_panic(&panic_message(e), &ctx, budget),
+                    }
                 },
             )?;
         }
@@ -120,9 +169,16 @@ pub fn run(scenario: &Scenario) -> Result<Report, RunError> {
         let address = catch_unwind(AssertUnwindSafe(|| {
             env.register(wasm.as_slice(), constructor)
         }))
-        .map_err(|e| RunError::Deploy {
-            contract: contract.name.clone(),
-            message: panic_message(e),
+        .map_err(|e| {
+            let prefix_len = format!("deploying contract `{}` failed: ", contract.name)
+                .chars()
+                .count();
+            let budget = 299usize.saturating_sub(prefix_len);
+            let ctx = format!("constructor args: [{}]", contract.constructor.join(", "));
+            RunError::Deploy {
+                contract: contract.name.clone(),
+                message: summarize_setup_panic(&panic_message(e), &ctx, budget),
+            }
         })?;
         names.insert(contract.name.clone(), address);
     }
@@ -404,5 +460,69 @@ function = "boo"
             err.contains("can't read WASM for contract `ghost`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn deploy_failure_message_is_short_and_lists_constructor_args() {
+        // Minimal valid Soroban-incompatible/trapping WASM triggers a real host panic
+        // during `env.register`, exercising `RunError::Deploy` end-to-end.
+        let dir = std::env::temp_dir().join(format!("sorometer-issue23-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wasm_path = dir.join("bad_ctor.wasm");
+        // Valid empty WASM module header + empty body with no __constructor, passed
+        // unexpected constructor args so the host traps/panics on deploy.
+        std::fs::write(&wasm_path, b"\0asm\x01\x00\x00\x00").unwrap();
+
+        let mut scenario = Scenario::parse(
+            r#"
+accounts = ["alice"]
+
+[[contracts]]
+name = "broken"
+wasm = "bad_ctor.wasm"
+constructor = ["@alice", "u32:42"]
+
+[[calls]]
+name = "ping"
+contract = "broken"
+function = "ping"
+"#,
+        )
+        .unwrap();
+        scenario.root = dir.clone();
+
+        let err = run(&scenario).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let rendered = err.to_string();
+        assert!(
+            matches!(err, RunError::Deploy { .. }),
+            "expected RunError::Deploy, got: {rendered}"
+        );
+        assert!(
+            rendered.chars().count() < 300,
+            "deploy error must be under 300 chars (got {}): {rendered}",
+            rendered.chars().count()
+        );
+        assert!(
+            rendered.contains("broken"),
+            "missing contract name: {rendered}"
+        );
+        assert!(
+            rendered.contains("@alice") && rendered.contains("u32:42"),
+            "missing constructor args: {rendered}"
+        );
+    }
+
+    #[test]
+    fn summarize_setup_panic_extracts_contract_error_from_long_dump() {
+        let dump = format!(
+            "HostError: Error(Contract, #7)\nEvent log (newest first):\n{}",
+            "   0: [Diagnostic Event] very long trace line\n".repeat(30)
+        );
+        let msg = summarize_setup_panic(&dump, "constructor args: [@alice, i128:100]", 240);
+        assert!(msg.starts_with("Error(Contract, #7)"), "{msg}");
+        assert!(msg.contains("@alice") && msg.contains("i128:100"), "{msg}");
+        assert!(msg.chars().count() <= 240, "{msg}");
     }
 }
