@@ -57,6 +57,12 @@ write_bytes = 2_000
 
 The wildcard caps apply to calls without their own table. A named table fully replaces the wildcard caps for that call.
 
+Caps can be plain integers or strings with units:
+- Byte metrics (`mem_bytes`, `read_bytes`, `write_bytes`, `events_bytes`): `B`, `KB`, `KiB`, `MB`, or `MiB` (for example, `write_bytes = "64 KiB"`).
+- `fee`: `stroops` or `XLM` (1 XLM = 10,000,000 stroops; fractional XLM such as `fee = "0.5 XLM"` is supported).
+- Any metric: string integers with `_` separators (for example, `instructions = "2_000_000"`).
+- Units that do not match the metric (such as `fee = "4 KiB"`) are rejected.
+
 | Metric | Measures |
 |---|---|
 | `instructions` | Modelled CPU instructions |
@@ -82,7 +88,7 @@ The wildcard caps apply to calls without their own table. A named table fully re
 | Check | Fails when | Flag |
 |---|---|---|
 | Network limits | A metric exceeds the Mainnet per-transaction limit. A warning at `--warn-at` percent (80) | `--warn-at` |
-| Budget | A metric exceeds its cap | `--budget` |
+| Budget | A metric exceeds its cap. Optional `--max-headroom <pct>` warns when a measured value is below its cap by more than `<pct>`% (including `*` wildcard caps) | `--budget`, `--max-headroom` |
 | Baseline | Fails if a metric grows more than `--tolerance` percent (5); warns to refresh the baseline if it drops by more than twice that tolerance | `--baseline`, `--tolerance` |
 | Errors | A call failed unexpectedly | `--allow-errors` turns this into a warning |
 
@@ -106,3 +112,6 @@ The wildcard caps apply to calls without their own table. A named table fully re
 | `args` | none | Extra `sorometer run` flags |
 
 The action builds sorometer from its own checkout, runs the scenario and appends the Markdown report to the job summary.
+
+| `baseline-from-branch` | | Branch name (for example `main`) to fetch the latest successful run's baseline artifact from; skips comparison with a notice if missing (requires `actions: read`) |
+| `baseline-artifact` | `sorometer-report` | Artifact name to download when `baseline-from-branch` is set |

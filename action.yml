@@ -14,6 +14,15 @@ inputs:
   baseline:
     description: A JSON report from an earlier run (for example from main) to compare with
     required: false
+  baseline-from-branch:
+    description: "Branch name (for example main) to download the latest sorometer-report artifact from when baseline is not set"
+    required: false
+  baseline-artifact:
+    description: Artifact name to fetch when baseline-from-branch is set
+    default: sorometer-report
+  github-token:
+    description: "GitHub token used to download baseline artifacts (requires actions: read)"
+    default: ${{ github.token }}
   budget:
     description: A TOML file of per-call caps
     required: false
@@ -44,13 +53,42 @@ runs:
     - name: Install sorometer
       shell: bash
       run: cargo install --locked --path "$GITHUB_ACTION_PATH/crates/sorometer-cli" --root "$RUNNER_TEMP/sorometer"
+    - name: Download baseline report from branch
+      id: baseline-download
+      if: ${{ inputs.baseline == '' && inputs.baseline-from-branch != '' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        BRANCH: ${{ inputs.baseline-from-branch }}
+        ARTIFACT_NAME: ${{ inputs.baseline-artifact }}
+        REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        run_id=$(gh api "repos/${REPO}/actions/runs?branch=${BRANCH}&status=success&per_page=10" \
+          --jq '.workflow_runs[0].id // empty' 2>/dev/null || true)
+        if [ -z "$run_id" ]; then
+          echo "::notice title=sorometer::No successful workflow run found on branch '${BRANCH}'; skipping baseline comparison."
+          exit 0
+        fi
+        dest="$RUNNER_TEMP/sorometer-baseline"
+        mkdir -p "$dest"
+        if ! gh run download "$run_id" -R "$REPO" -n "$ARTIFACT_NAME" -D "$dest" 2>/dev/null; then
+          echo "::notice title=sorometer::Artifact '${ARTIFACT_NAME}' not found on branch '${BRANCH}' (run ${run_id}); skipping baseline comparison."
+          exit 0
+        fi
+        report=$(find "$dest" -type f -name '*.json' | head -n 1 || true)
+        if [ -z "$report" ]; then
+          echo "::notice title=sorometer::No JSON report found in artifact '${ARTIFACT_NAME}'; skipping baseline comparison."
+          exit 0
+        fi
+        echo "path=$report" >> "$GITHUB_OUTPUT"
     - name: Run sorometer
       id: run
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         CONFIG: ${{ inputs.config }}
-        BASELINE: ${{ inputs.baseline }}
+        BASELINE: ${{ inputs.baseline || steps.baseline-download.outputs.path }}
         BUDGET: ${{ inputs.budget }}
         TOLERANCE: ${{ inputs.tolerance }}
         OUTPUT: ${{ inputs.output }}
@@ -71,6 +109,25 @@ runs:
         code=${PIPESTATUS[0]}
         set -e
         findings=$(grep -cE '^- (FAIL|warning): ' "$log" || true)
+        while IFS= read -r line; do
+          case "$line" in
+            "- FAIL: "*)
+              level=error
+              msg=${line#"- FAIL: "}
+              ;;
+            "- warning: "*)
+              level=warning
+              msg=${line#"- warning: "}
+              ;;
+            *)
+              continue
+              ;;
+          esac
+          msg=${msg//%/%25}
+          msg=${msg//$'\r'/%0D}
+          msg=${msg//$'\n'/%0A}
+          printf '::%s title=sorometer::%s\n' "$level" "$msg"
+        done < "$log"
         if [ "$code" -eq 0 ]; then failed=false; else failed=true; fi
         { echo "failed=$failed"; echo "findings=$findings"; } >> "$GITHUB_OUTPUT"
         exit "$code"
