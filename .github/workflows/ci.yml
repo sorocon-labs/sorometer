@@ -118,6 +118,7 @@ jobs:
           config: sorometer.toml
           budget: budget.toml
           output: sorometer-report.json
+          artifact-name: sorometer-report-examples
       - name: The report was written in the working directory
         run: test -s examples/sorometer-report.json
 
