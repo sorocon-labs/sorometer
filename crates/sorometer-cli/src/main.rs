@@ -6,8 +6,8 @@ use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
-    check, render_diff_with_human_bytes, render_findings, render_with_human_bytes, Budget,
-    CheckOptions, Finding, FindingKind, Format, Report,
+    check, render_diff_sorted, render_findings, render_sorted, Budget, CheckOptions, Finding,
+    FindingKind, Format, Metric, Report, METRICS,
 };
 
 mod color;
@@ -48,6 +48,9 @@ struct CheckArgs {
     /// Show byte metrics with binary units in table and Markdown output; JSON remains raw.
     #[arg(long)]
     human: bool,
+    /// Sort table and Markdown rows by a metric, largest first (JSON keeps scenario order).
+    #[arg(long)]
+    sort: Option<String>,
     /// Print only the findings, and nothing when every check passed. The exit
     /// code is unchanged. Ignored with `--format json`.
     #[arg(short, long)]
@@ -120,6 +123,18 @@ fn format_of(name: &str) -> Result<Format, String> {
         .ok_or_else(|| format!("unknown format `{name}` (table, markdown or json)"))
 }
 
+fn sort_of(name: Option<&str>) -> Result<Option<Metric>, String> {
+    match name {
+        None => Ok(None),
+        Some(n) => Metric::from_name(n).map(Some).ok_or_else(|| {
+            format!(
+                "unknown metric `{n}` (valid: {})",
+                METRICS.map(Metric::name).join(", ")
+            )
+        }),
+    }
+}
+
 /// Prints the rendered output, or with `--quiet` only the findings, and
 /// returns whether every check passed.
 fn print_result(
@@ -146,10 +161,11 @@ fn report_and_check(
     format: Format,
     quiet: bool,
     human_bytes: bool,
+    sort_by: Option<Metric>,
 ) -> bool {
     let findings = check(report, options);
     print_result(
-        || render_with_human_bytes(report, &findings, format, human_bytes),
+        || render_sorted(report, &findings, format, human_bytes, sort_by),
         &findings,
         format,
         quiet,
@@ -168,6 +184,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             check,
         } => {
             let format = format_of(&check.format)?;
+            let sort_by = sort_of(check.sort.as_deref())?;
             let scenario = Scenario::load(&config).map_err(|e| e.to_string())?;
             let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
             if let Some(path) = &output {
@@ -197,6 +214,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 format,
                 check.quiet,
                 check.human,
+                sort_by,
             ))
         }
         Command::Compare {
@@ -205,6 +223,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             check,
         } => {
             let format = format_of(&check.format)?;
+            let sort_by = sort_of(check.sort.as_deref())?;
             let baseline = read_report(&baseline)?;
             let current = read_report(&current)?;
             let options = CheckOptions {
@@ -215,15 +234,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             };
             let findings = sorometer_report::check(&current, &options);
             Ok(print_result(
-                || {
-                    render_diff_with_human_bytes(
-                        &baseline,
-                        &current,
-                        &findings,
-                        format,
-                        check.human,
-                    )
-                },
+                || render_diff_sorted(&baseline, &current, &findings, format, check.human, sort_by),
                 &findings,
                 format,
                 check.quiet,
