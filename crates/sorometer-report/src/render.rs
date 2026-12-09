@@ -349,7 +349,7 @@ pub fn render_fee_breakdown(report: &Report, format: Format, sort_by: Option<Met
         })
         .collect();
 
-    let mut out = match format {
+    let out = match format {
         Format::Table => {
             let mut lines = vec!["Fee breakdown (stroops):".to_string()];
             lines.extend(aligned(&headers, &rows));
