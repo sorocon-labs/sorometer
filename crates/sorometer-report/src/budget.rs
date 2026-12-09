@@ -19,6 +19,8 @@ use crate::model::{Metric, Outcome, Report, METRICS};
 pub struct Budget {
     #[serde(default)]
     pub calls: BTreeMap<String, CallBudget>,
+    #[serde(default)]
+    pub tolerance: BTreeMap<String, u32>,
 }
 
 /// Metric name to cap. Names are those of `Metric::name`.
@@ -29,6 +31,8 @@ pub type CallBudget = BTreeMap<String, i64>;
 struct RawBudget {
     #[serde(default)]
     calls: BTreeMap<String, BTreeMap<String, RawCap>>,
+    #[serde(default)]
+    tolerance: BTreeMap<String, u32>,
 }
 
 #[derive(Deserialize)]
@@ -210,7 +214,18 @@ impl Budget {
             }
             calls.insert(call, caps);
         }
-        Ok(Budget { calls })
+        let mut tolerance = BTreeMap::new();
+        for (metric_name, pct) in raw.tolerance {
+            if Metric::from_name(&metric_name).is_none() {
+                return Err(BudgetError::UnknownMetric {
+                    call: "tolerance".to_string(),
+                    metric: metric_name,
+                    known: METRICS.map(Metric::name).join(", "),
+                });
+            }
+            tolerance.insert(metric_name, pct);
+        }
+        Ok(Budget { calls, tolerance })
     }
 }
 
@@ -232,6 +247,8 @@ pub struct CheckOptions<'a> {
     pub baseline: Option<&'a Report>,
     /// Allowed growth over the baseline, in percent.
     pub tolerance_pct: u32,
+    /// Per-metric tolerance overrides in percent (override `[tolerance]` and `tolerance_pct`).
+    pub metric_tolerances: BTreeMap<Metric, u32>,
     /// Warn when a call uses at least this share of a network limit, in percent.
     pub warn_at_pct: u32,
     /// Fail calls that error instead of only reporting them.
@@ -246,10 +263,72 @@ impl Default for CheckOptions<'_> {
             budget: None,
             baseline: None,
             tolerance_pct: 5,
+            metric_tolerances: BTreeMap::new(),
             warn_at_pct: 80,
             fail_on_error: true,
             max_headroom_pct: None,
         }
+    }
+}
+
+/// Parsed value of a single `--tolerance` CLI argument: either a default
+/// percentage (e.g. `5`) or one or more comma-separated `metric=pct` overrides
+/// (e.g. `fee=15,write_bytes=0`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToleranceArg {
+    Default(u32),
+    Overrides(Vec<(Metric, u32)>),
+}
+
+/// Parses one `--tolerance` CLI argument.
+pub fn parse_tolerance_arg(raw: &str) -> Result<ToleranceArg, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("empty --tolerance value".to_string());
+    }
+    if !trimmed.contains('=') && !trimmed.contains(',') {
+        let pct = trimmed.parse::<u32>().map_err(|_| {
+            format!("invalid tolerance `{trimmed}` (expected an integer percentage or metric=pct)")
+        })?;
+        return Ok(ToleranceArg::Default(pct));
+    }
+    let mut overrides = Vec::new();
+    for entry in trimmed.split(',') {
+        let entry = entry.trim();
+        let Some((name, val)) = entry.split_once('=') else {
+            return Err(format!(
+                "invalid tolerance `{entry}` (expected metric=pct, e.g. fee=15)"
+            ));
+        };
+        let name = name.trim();
+        let val = val.trim();
+        let Some(metric) = Metric::from_name(name) else {
+            return Err(format!(
+                "unknown metric `{name}` in --tolerance (known: {})",
+                METRICS.map(Metric::name).join(", ")
+            ));
+        };
+        let pct = val
+            .parse::<u32>()
+            .map_err(|_| format!("invalid tolerance `{val}` for metric `{name}` (expected a non-negative integer percentage)"))?;
+        overrides.push((metric, pct));
+    }
+    Ok(ToleranceArg::Overrides(overrides))
+}
+
+impl CheckOptions<'_> {
+    /// Returns the effective tolerance percentage for a metric:
+    /// CLI per-metric override > budget `[tolerance]` table > default `tolerance_pct`.
+    pub fn effective_tolerance(&self, metric: Metric) -> u32 {
+        if let Some(&pct) = self.metric_tolerances.get(&metric) {
+            return pct;
+        }
+        if let Some(budget) = self.budget {
+            if let Some(&pct) = budget.tolerance.get(metric.name()) {
+                return pct;
+            }
+        }
+        self.tolerance_pct
     }
 }
 
@@ -379,10 +458,10 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
                 continue;
             }
             for metric in METRICS {
+                let tol = options.effective_tolerance(metric);
                 let (old, new) = (metric.value(before), metric.value(m));
                 if new > old
-                    && (i128::from(new) - i128::from(old)) * 100
-                        > i128::from(old) * i128::from(options.tolerance_pct)
+                    && (i128::from(new) - i128::from(old)) * 100 > i128::from(old) * i128::from(tol)
                 {
                     let pct = if old == 0 {
                         "new".to_string()
@@ -395,24 +474,22 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
                     out.push(finding(
                         FindingKind::Failure,
                         format!(
-                            "`{}` {} went from {old} to {new} ({pct}), over the {}% tolerance",
+                            "`{}` {} went from {old} to {new} ({pct}), over the {tol}% tolerance",
                             m.name,
                             metric.name(),
-                            options.tolerance_pct
                         ),
                     ));
                 } else if old > 0
                     && new < old
                     && (i128::from(old) - i128::from(new)) * 100
-                        > i128::from(old) * i128::from(options.tolerance_pct) * 2
+                        > i128::from(old) * i128::from(tol) * 2
                 {
                     out.push(finding(
                         FindingKind::Warning,
                         format!(
-                            "`{}` {} dropped from {old} to {new}, more than twice the {}% tolerance; consider refreshing the baseline",
+                            "`{}` {} dropped from {old} to {new}, more than twice the {tol}% tolerance; consider refreshing the baseline",
                             m.name,
                             metric.name(),
-                            options.tolerance_pct
                         ),
                     ));
                 }
@@ -615,6 +692,7 @@ mod tests {
         let opts = CheckOptions {
             baseline: Some(&base),
             tolerance_pct: 5,
+            metric_tolerances: BTreeMap::new(),
             ..Default::default()
         };
         assert!(check(&ten_percent, &opts).is_empty());
@@ -698,5 +776,60 @@ mod tests {
         assert_eq!(f[0].kind, FindingKind::Warning);
         assert!(f[0].message.starts_with("`a` fee is 1000"), "{f:?}");
         assert!(f[0].message.contains("10000"), "{f:?}");
+    }
+
+    #[test]
+    fn per_metric_tolerance_overrides_default_from_cli_and_budget() {
+        let base = report(vec![measurement("a", 1_000, 100)]);
+        let mut curr_m = measurement("a", 1_030, 112);
+        curr_m.resources.write_bytes = 121;
+        let curr = report(vec![curr_m]);
+
+        let budget = Budget::parse("[tolerance]\nfee = 15\nwrite_bytes = 0\n").unwrap();
+        let opts = CheckOptions {
+            budget: Some(&budget),
+            baseline: Some(&base),
+            tolerance_pct: 5,
+            ..Default::default()
+        };
+        let findings = check(&curr, &opts);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.kind == FindingKind::Failure && f.message.contains("write_bytes")),
+            "{findings:?}"
+        );
+        assert!(
+            !findings.iter().any(|f| f.message.contains("fee")),
+            "{findings:?}"
+        );
+
+        let mut cli_tols = BTreeMap::new();
+        cli_tols.insert(Metric::WriteBytes, 5);
+        let opts2 = CheckOptions {
+            budget: Some(&budget),
+            baseline: Some(&base),
+            tolerance_pct: 5,
+            metric_tolerances: cli_tols,
+            ..Default::default()
+        };
+        let findings2 = check(&curr, &opts2);
+        assert!(findings2.is_empty(), "{findings2:?}");
+    }
+
+    #[test]
+    fn parse_tolerance_arg_handles_default_and_overrides() {
+        assert_eq!(parse_tolerance_arg("5").unwrap(), ToleranceArg::Default(5));
+        assert_eq!(
+            parse_tolerance_arg("fee=15,write_bytes=0").unwrap(),
+            ToleranceArg::Overrides(vec![(Metric::Fee, 15), (Metric::WriteBytes, 0)])
+        );
+        assert!(parse_tolerance_arg("gas=10").is_err());
+        assert!(parse_tolerance_arg("fee=-1").is_err());
+    }
+
+    #[test]
+    fn budget_tolerance_rejects_unknown_metric() {
+        assert!(Budget::parse("[tolerance]\ngas = 10\n").is_err());
     }
 }

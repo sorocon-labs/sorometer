@@ -1,13 +1,13 @@
 //! `sorometer`: measure what Soroban contract calls cost, compare against a
 //! baseline or budget, and exit non-zero when something grew too much.
 
-use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
+use std::{collections::BTreeMap, fs, path::PathBuf, process::ExitCode, sync::OnceLock};
 
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
-    check, render_diff_sorted, render_findings, render_sorted, Budget, CheckOptions, Finding,
-    FindingKind, Format, Metric, Report, METRICS,
+    check, parse_tolerance_arg, render_diff_sorted, render_findings, render_sorted, Budget,
+    CheckOptions, Finding, FindingKind, Format, Metric, Report, ToleranceArg, METRICS,
 };
 
 mod color;
@@ -37,8 +37,10 @@ struct Cli {
 #[derive(clap::Args)]
 struct CheckArgs {
     /// Fail when a metric grows more than this many percent over the baseline.
-    #[arg(long, default_value_t = 5)]
-    tolerance: u32,
+    /// Repeatable; accepts a default percentage (e.g. `5`) or per-metric overrides
+    /// (`fee=15,write_bytes=0`).
+    #[arg(long = "tolerance")]
+    tolerance: Vec<String>,
     /// Warn when a call uses at least this share of a network limit, in percent (1-100).
     #[arg(long, default_value_t = 80, value_parser = clap::value_parser!(u32).range(1..=100))]
     warn_at: u32,
@@ -118,6 +120,22 @@ fn read_report(path: &PathBuf) -> Result<Report, String> {
     Report::from_json(&text).map_err(|e| format!("{} {e}", path.display()))
 }
 
+fn parse_tolerances(specs: &[String]) -> Result<(u32, BTreeMap<Metric, u32>), String> {
+    let mut default_pct = 5;
+    let mut overrides = BTreeMap::new();
+    for spec in specs {
+        match parse_tolerance_arg(spec)? {
+            ToleranceArg::Default(pct) => default_pct = pct,
+            ToleranceArg::Overrides(pairs) => {
+                for (metric, pct) in pairs {
+                    overrides.insert(metric, pct);
+                }
+            }
+        }
+    }
+    Ok((default_pct, overrides))
+}
+
 fn format_of(name: &str) -> Result<Format, String> {
     Format::from_name(name)
         .ok_or_else(|| format!("unknown format `{name}` (table, markdown or json)"))
@@ -185,6 +203,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
+            let (tolerance_pct, metric_tolerances) = parse_tolerances(&check.tolerance)?;
             let scenario = Scenario::load(&config).map_err(|e| e.to_string())?;
             let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
             if let Some(path) = &output {
@@ -203,7 +222,8 @@ fn run(cli: Cli) -> Result<bool, String> {
             let options = CheckOptions {
                 budget: budget.as_ref(),
                 baseline: baseline.as_ref(),
-                tolerance_pct: check.tolerance,
+                tolerance_pct,
+                metric_tolerances,
                 warn_at_pct: check.warn_at,
                 fail_on_error: !allow_errors,
                 max_headroom_pct: max_headroom,
@@ -224,11 +244,13 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
+            let (tolerance_pct, metric_tolerances) = parse_tolerances(&check.tolerance)?;
             let baseline = read_report(&baseline)?;
             let current = read_report(&current)?;
             let options = CheckOptions {
                 baseline: Some(&baseline),
-                tolerance_pct: check.tolerance,
+                tolerance_pct,
+                metric_tolerances,
                 warn_at_pct: check.warn_at,
                 ..Default::default()
             };

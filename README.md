@@ -178,3 +178,17 @@ Contributions are welcome, including through [Drips Wave](https://www.drips.netw
 ## License
 
 [Apache-2.0](LICENSE)
+
+## Per-metric tolerances
+
+Override the default regression tolerance per metric with repeatable `--tolerance` flags or a `[tolerance]` table in your budget file:
+
+```bash
+sorometer run --baseline base.json --tolerance 5 --tolerance fee=15,write_bytes=0
+```
+
+```toml
+[tolerance]
+fee = 15
+write_bytes = 0
+```

@@ -119,7 +119,7 @@ impl Report {
 // === Metrics
 
 /// A metric that budgets and baselines can refer to by name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Metric {
     Instructions,
     MemBytes,

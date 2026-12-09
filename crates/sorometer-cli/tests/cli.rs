@@ -284,3 +284,79 @@ fn warn_at_outside_1_to_100_exits_2() {
         .unwrap();
     assert!(ok.success());
 }
+
+#[test]
+fn tolerance_flag_supports_per_metric_overrides() {
+    let dir = scratch("tolerance_per_metric");
+    let base_path = dir.join("base.json");
+    let curr_path = dir.join("curr.json");
+
+    let base_json = r#"{
+  "version": 1,
+  "limits": {
+    "source": "test",
+    "instructions": 400000000,
+    "mem_bytes": 41943040,
+    "disk_read_entries": 200,
+    "write_entries": 200,
+    "ledger_entries": 400,
+    "disk_read_bytes": 200000,
+    "write_bytes": 132096,
+    "contract_events_size_bytes": 16384
+  },
+  "measurements": [{
+    "name": "transfer",
+    "contract": "usdc",
+    "function": "transfer",
+    "outcome": { "status": "ok" },
+    "resources": {
+      "instructions": 1000,
+      "mem_bytes": 1000,
+      "disk_read_entries": 0,
+      "memory_read_entries": 1,
+      "write_entries": 1,
+      "disk_read_bytes": 0,
+      "write_bytes": 100,
+      "contract_events_size_bytes": 0,
+      "persistent_rent_ledger_bytes": 0,
+      "temporary_rent_ledger_bytes": 0
+    },
+    "fee": {
+      "total": 100,
+      "instructions": 0,
+      "disk_read_entries": 0,
+      "write_entries": 0,
+      "disk_read_bytes": 0,
+      "write_bytes": 0,
+      "contract_events": 0,
+      "persistent_entry_rent": 0,
+      "temporary_entry_rent": 0
+    }
+  }]
+}"#;
+    let curr_json = base_json.replace("\"total\": 100", "\"total\": 112");
+    fs::write(&base_path, base_json).unwrap();
+    fs::write(&curr_path, curr_json).unwrap();
+
+    let out_fail = bin()
+        .args(["compare"])
+        .arg(&base_path)
+        .arg(&curr_path)
+        .args(["--tolerance", "5"])
+        .output()
+        .unwrap();
+    assert_eq!(out_fail.status.code(), Some(1));
+
+    let out_pass = bin()
+        .args(["compare"])
+        .arg(&base_path)
+        .arg(&curr_path)
+        .args(["--tolerance", "5", "--tolerance", "fee=15,write_bytes=0"])
+        .output()
+        .unwrap();
+    assert!(
+        out_pass.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out_pass.stderr)
+    );
+}
