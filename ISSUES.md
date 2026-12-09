@@ -1,6 +1,6 @@
 # Issues
 
-Sixty scoped issues across the seven sorometer modules, tagged **trivial**, **medium** or **high** by implementation effort, not by importance.
+Seventy-four scoped issues across the seven sorometer modules, tagged **trivial**, **medium** or **high** by implementation effort, not by importance.
 
 Every issue names the files and functions involved, says what to change, and lists acceptance criteria a reviewer can check, including tests. They come from the code as it is: where an issue says a field is an `i64` or a check skips a case, that is a real line in this repository.
 
@@ -10,20 +10,20 @@ The biggest gaps are **#12** (arguments need a type prefix because the contract 
 
 | Module | Issues | trivial | medium | high |
 |---|---|---|---|---|
-| `module:scenario`: scenario file and arguments | 9 | 6 | 2 | 1 |
-| `module:runner`: Soroban host runner | 10 | 4 | 4 | 2 |
-| `module:report`: report model and output | 9 | 7 | 2 | 0 |
-| `module:budget`: limit, budget and baseline checks | 8 | 5 | 3 | 0 |
-| `module:cli`: the sorometer command | 7 | 5 | 2 | 0 |
-| `module:action`: the GitHub Action | 8 | 4 | 4 | 0 |
+| `module:scenario`: scenario file and arguments | 12 | 8 | 3 | 1 |
+| `module:runner`: Soroban host runner | 12 | 5 | 5 | 2 |
+| `module:report`: report model and output | 11 | 9 | 2 | 0 |
+| `module:budget`: limit, budget and baseline checks | 10 | 6 | 4 | 0 |
+| `module:cli`: the sorometer command | 10 | 7 | 3 | 0 |
+| `module:action`: the GitHub Action | 10 | 6 | 4 | 0 |
 | `module:devx`: CI, docs, examples | 9 | 5 | 3 | 1 |
-| **Total** | **60** | **36** | **20** | **4** |
+| **Total** | **74** | **46** | **24** | **4** |
 
 ## Where to start
 
-These touch one or two files and have an obvious finished state (`good first issue`): [#5](https://github.com/sorocon-labs/sorometer/issues/5), [#6](https://github.com/sorocon-labs/sorometer/issues/6), [#14](https://github.com/sorocon-labs/sorometer/issues/14), [#24](https://github.com/sorocon-labs/sorometer/issues/24), [#25](https://github.com/sorocon-labs/sorometer/issues/25), [#32](https://github.com/sorocon-labs/sorometer/issues/32), [#33](https://github.com/sorocon-labs/sorometer/issues/33), [#40](https://github.com/sorocon-labs/sorometer/issues/40), [#41](https://github.com/sorocon-labs/sorometer/issues/41), [#50](https://github.com/sorocon-labs/sorometer/issues/50), [#55](https://github.com/sorocon-labs/sorometer/issues/55), [#56](https://github.com/sorocon-labs/sorometer/issues/56).
+These touch one or two files and have an obvious finished state (`good first issue`): [#5](https://github.com/sorocon-labs/sorometer/issues/5), [#6](https://github.com/sorocon-labs/sorometer/issues/6), [#14](https://github.com/sorocon-labs/sorometer/issues/14), [#24](https://github.com/sorocon-labs/sorometer/issues/24), [#25](https://github.com/sorocon-labs/sorometer/issues/25), [#32](https://github.com/sorocon-labs/sorometer/issues/32), [#33](https://github.com/sorocon-labs/sorometer/issues/33), [#40](https://github.com/sorocon-labs/sorometer/issues/40), [#41](https://github.com/sorocon-labs/sorometer/issues/41), [#50](https://github.com/sorocon-labs/sorometer/issues/50), [#55](https://github.com/sorocon-labs/sorometer/issues/55), [#56](https://github.com/sorocon-labs/sorometer/issues/56), [#97](https://github.com/sorocon-labs/sorometer/issues/97), [#101](https://github.com/sorocon-labs/sorometer/issues/101), [#105](https://github.com/sorocon-labs/sorometer/issues/105), [#107](https://github.com/sorocon-labs/sorometer/issues/107), [#108](https://github.com/sorocon-labs/sorometer/issues/108).
 
-Comment on an issue to claim it and wait to be assigned before you start. Issues marked **Overlaps** touch the same code as another issue: agree on who does what on the issue first.
+Comment on an issue to claim it, then start; you do not need to wait to be assigned. Issues marked **Overlaps** touch the same code as another issue: agree on who does what on the issue first.
 
 ---
 
@@ -46,6 +46,10 @@ Paths: `crates/sorometer-core/src/scenario.rs`, `args.rs`
 - **[#13](https://github.com/sorocon-labs/sorometer/issues/13) Validate the ledger section** (enhancement)
   `LedgerSpec` accepts a `sequence` of 0 and any `timestamp`, including values the runner then overflows when `advance_seconds` is added.
   Overlaps: #14.
+- **[#96](https://github.com/sorocon-labs/sorometer/issues/96) Expect a specific error, not any error** (enhancement)
+  `expect = "error"` accepts any failure: in `measure` in `crates/sorometer-core/src/runner.rs`, `(Expect::Error, Some(_))` becomes `Outcome::Ok`.
+- **[#97](https://github.com/sorocon-labs/sorometer/issues/97) Durations such as `2h` for `advance_seconds`** (enhancement, good first issue)
+  `Call.advance_seconds` in `crates/sorometer-core/src/scenario.rs` takes a number of seconds, so moving the clock by 30 days for a vesting or TTL test is written `advance_seconds = 2592000`, which is hard to read and easy to get wrong.
 
 ### medium
 
@@ -53,6 +57,8 @@ Paths: `crates/sorometer-core/src/scenario.rs`, `args.rs`
   `Arg` has no vector or map variants, so any function taking `Vec<T>` or `Map<K, V>` cannot be called from a scenario.
 - **[#11](https://github.com/sorocon-labs/sorometer/issues/11) Share setup between scenarios with `include`** (enhancement)
   Projects with several scenario files repeat the same accounts, tokens and contracts in each one.
+- **[#98](https://github.com/sorocon-labs/sorometer/issues/98) Environment variables in scenario files** (enhancement)
+  Paths and arguments in `sorometer.toml` are fixed.
 
 ### high
 
@@ -77,6 +83,8 @@ Paths: `crates/sorometer-core/src/runner.rs`
   `measure` discards the successful return value.
 - **[#23](https://github.com/sorocon-labs/sorometer/issues/23) Name the step that failed during setup** (enhancement)
   `RunError::Mint` and `RunError::Deploy` carry the host's panic message, which for a constructor failure is a long host error dump.
+- **[#100](https://github.com/sorocon-labs/sorometer/issues/100) Record how long each call took** (enhancement)
+  Reports only hold modelled resources.
 
 ### medium
 
@@ -90,6 +98,8 @@ Paths: `crates/sorometer-core/src/runner.rs`
   `run` calls `env.mock_all_auths()`, so a call that would fail authorization on a network still measures as a success, and the cost of real signature checks is not included.
 - **[#20](https://github.com/sorocon-labs/sorometer/issues/20) Measure contract upload and deployment** (enhancement)
   `run` registers each contract with `env.register(wasm, args)` but does not measure it.
+- **[#99](https://github.com/sorocon-labs/sorometer/issues/99) Network TTL settings for new ledger entries** (enhancement)
+  `run` in `crates/sorometer-core/src/runner.rs` sets only the ledger `timestamp` and `sequence`, so every call runs with soroban-sdk's test defaults: `min_persistent_entry_ttl` 4096, `min_temp_entry_ttl` 16 and `max_entry_ttl` 6,312,000 ledgers (`testutils.rs` in soroban-sdk 30).
 
 ### high
 
@@ -121,6 +131,10 @@ Paths: `crates/sorometer-report/src/model.rs`, `render.rs`
   `thousands` prints `1,214,596` for memory.
 - **[#64](https://github.com/sorocon-labs/sorometer/issues/64) Markdown output breaks on a `|` in a call name** (bug)
   `markdown` in `crates/sorometer-report/src/render.rs` joins cells with ` | ` and only replaces newlines.
+- **[#101](https://github.com/sorocon-labs/sorometer/issues/101) Sort the table with `--sort`** (enhancement, good first issue)
+  The table lists calls in scenario order.
+- **[#102](https://github.com/sorocon-labs/sorometer/issues/102) Totals across all calls** (enhancement)
+  When a scenario models one user flow (approve, deposit, withdraw), what matters is the flow's total fee, but the table only shows each call.
 
 ### medium
 
@@ -148,6 +162,8 @@ Paths: `crates/sorometer-report/src/budget.rs`
   `Budget.calls` needs one table per call name.
 - **[#39](https://github.com/sorocon-labs/sorometer/issues/39) Hint to refresh the baseline after big improvements** (enhancement)
   Improvements never fail, so a baseline can become much looser than the code it guards and later regressions up to that level pass.
+- **[#103](https://github.com/sorocon-labs/sorometer/issues/103) Units in budget caps** (enhancement)
+  `CallBudget` in `crates/sorometer-report/src/budget.rs` is a map of `i64`, so caps are raw numbers such as `write_bytes = 65536` and `fee = 5000000`, which reviewers have to convert in their heads.
 
 ### medium
 
@@ -157,6 +173,8 @@ Paths: `crates/sorometer-report/src/budget.rs`
   `--tolerance` applies the same percentage to every metric.
 - **[#38](https://github.com/sorocon-labs/sorometer/issues/38) Choose the network limits** (enhancement)
   Checks always use `InvocationResourceLimits::mainnet()`.
+- **[#104](https://github.com/sorocon-labs/sorometer/issues/104) Flag budgets with too much headroom** (enhancement)
+  A cap far above what a call uses protects nothing: `fee = 50_000_000` on a call that costs 300,000 lets it grow more than 150 times before anything fails.
 
 ---
 
@@ -177,6 +195,10 @@ Paths: `crates/sorometer-cli`
   Findings print as plain text.
 - **[#46](https://github.com/sorocon-labs/sorometer/issues/46) Run a subset of calls with `--only`** (enhancement)
   Calls share ledger state, so all of them must run, but users looking at one call want only its row.
+- **[#105](https://github.com/sorocon-labs/sorometer/issues/105) `--budget` for `sorometer compare`** (enhancement, good first issue)
+  `sorometer compare` (`Command::Compare` in `crates/sorometer-cli/src/main.rs`) only checks against the baseline.
+- **[#107](https://github.com/sorocon-labs/sorometer/issues/107) Find `sorometer.toml` in parent directories** (enhancement, good first issue)
+  `run -c` defaults to `sorometer.toml` in the current directory, so running `sorometer run` from a contract's subdirectory fails with a missing-file error.
 
 ### medium
 
@@ -185,6 +207,8 @@ Paths: `crates/sorometer-cli`
 - **[#45](https://github.com/sorocon-labs/sorometer/issues/45) `sorometer init --wasm` from a contract's interface** (enhancement)
   `init` writes a generic starter that profiles a token transfer.
   Overlaps: #12.
+- **[#106](https://github.com/sorocon-labs/sorometer/issues/106) `sorometer check` to validate files without running** (enhancement)
+  Mistakes in a scenario or budget file only show up when `sorometer run` reaches them, after the WASM is built and contracts are deployed.
 
 ---
 
@@ -202,6 +226,10 @@ Paths: `action.yml`
   CI runs the action only on a passing scenario, so a change that stops it failing would go unnoticed.
 - **[#53](https://github.com/sorocon-labs/sorometer/issues/53) Full workflow example in the docs** (enhancement)
   `docs/modules/action.md` and the README show a few lines of YAML.
+- **[#108](https://github.com/sorocon-labs/sorometer/issues/108) Upload the report as an artifact** (enhancement, good first issue)
+  The action writes the JSON report to `inputs.output` but leaves it on the runner (`action.yml`).
+- **[#109](https://github.com/sorocon-labs/sorometer/issues/109) Annotations for findings** (enhancement)
+  Findings only appear in the job summary and the log (`action.yml` tees the Markdown output into `$GITHUB_STEP_SUMMARY`).
 
 ### medium
 
