@@ -75,6 +75,7 @@ The wildcard caps apply to calls without their own table. A named table fully re
 |---|---|---|
 | `--format` | `table` | `table`, `markdown` or `json` |
 | `--human` | off | Use binary units (`KiB`, `MiB`, and so on) for byte metrics in table and Markdown output. JSON remains raw |
+| `--sort <metric>` | scenario order | Order table and Markdown rows by a metric, largest first (for example `--sort fee`). JSON keeps scenario order |
 
 ## Checks
 
