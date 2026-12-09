@@ -284,3 +284,41 @@ fn warn_at_outside_1_to_100_exits_2() {
         .unwrap();
     assert!(ok.success());
 }
+
+#[test]
+fn run_finds_config_in_parent_directory() {
+    let dir = scratch("discover-parent");
+    let _ = fs::remove_dir_all(&dir);
+    let sub = dir.join("crates").join("contract");
+    fs::create_dir_all(&sub).unwrap();
+    fs::create_dir_all(dir.join(".git")).unwrap();
+    let config = dir.join("sorometer.toml");
+    fs::write(&config, TRANSFER).unwrap();
+
+    let out = bin().arg("run").current_dir(&sub).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("transfer"), "{stdout}");
+    assert!(stderr.contains("using "), "{stderr}");
+    assert!(stderr.contains("sorometer.toml"), "{stderr}");
+}
+
+#[test]
+fn run_stops_searching_at_git_root_and_lists_searched_dirs() {
+    let outer = scratch("discover-git-stop");
+    let _ = fs::remove_dir_all(&outer);
+    let repo = outer.join("repo");
+    let sub = repo.join("nested");
+    fs::create_dir_all(&sub).unwrap();
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    // Place sorometer.toml outside the git repo: discovery must stop at repo/.git.
+    fs::write(outer.join("sorometer.toml"), TRANSFER).unwrap();
+
+    let out = bin().arg("run").current_dir(&sub).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("can't find sorometer.toml"), "{stderr}");
+    assert!(stderr.contains("nested"), "{stderr}");
+    assert!(stderr.contains("repo"), "{stderr}");
+}

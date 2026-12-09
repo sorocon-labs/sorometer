@@ -61,9 +61,10 @@ struct CheckArgs {
 enum Command {
     /// Run a scenario and report what each call costs.
     Run {
-        /// Scenario file.
-        #[arg(short, long, default_value = "sorometer.toml")]
-        config: PathBuf,
+        /// Scenario file. When omitted, searches for `sorometer.toml` from the
+        /// current directory up to the nearest `.git` directory.
+        #[arg(short, long)]
+        config: Option<PathBuf>,
         /// Also write the report as JSON to this file (use it as a baseline later).
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -108,6 +109,37 @@ fn main() -> ExitCode {
         Err(message) => {
             eprintln!("error: {message}");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn discover_config(start: &std::path::Path) -> Result<PathBuf, String> {
+    let mut searched = Vec::new();
+    let mut dir = Some(start);
+    while let Some(current) = dir {
+        let candidate = current.join("sorometer.toml");
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+        searched.push(current.display().to_string());
+        if current.join(".git").exists() {
+            break;
+        }
+        dir = current.parent();
+    }
+    Err(format!(
+        "can't find sorometer.toml (searched: {})",
+        searched.join(", ")
+    ))
+}
+
+fn resolve_config(explicit: Option<PathBuf>) -> Result<(PathBuf, bool), String> {
+    match explicit {
+        Some(path) => Ok((path, false)),
+        None => {
+            let cwd = std::env::current_dir()
+                .map_err(|e| format!("can't read current directory: {e}"))?;
+            Ok((discover_config(&cwd)?, true))
         }
     }
 }
@@ -185,7 +217,11 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
-            let scenario = Scenario::load(&config).map_err(|e| e.to_string())?;
+            let (config_path, discovered) = resolve_config(config)?;
+            if discovered {
+                eprintln!("using {}", config_path.display());
+            }
+            let scenario = Scenario::load(&config_path).map_err(|e| e.to_string())?;
             let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
             if let Some(path) = &output {
                 let json = serde_json::to_string_pretty(&report).expect("reports always serialize");

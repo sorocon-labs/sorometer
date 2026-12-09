@@ -2,7 +2,7 @@
 
 ## Scenario file
 
-`sorometer.toml` by default (`-c` to choose another). Unknown keys are rejected, and every name and argument is checked before anything runs.
+`sorometer.toml` by default (`-c` to choose another). When `-c` is omitted, `sorometer run` searches upward from the current directory to the nearest `.git` directory and prints which file it loaded. Unknown keys are rejected, and every name and argument is checked before anything runs.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
