@@ -76,6 +76,8 @@ pub struct CheckOptions<'a> {
     pub warn_at_pct: u32,
     /// Fail calls that error instead of only reporting them.
     pub fail_on_error: bool,
+    /// Warn when a measured value is below its budget cap by more than this share, in percent.
+    pub max_headroom_pct: Option<u32>,
 }
 
 impl Default for CheckOptions<'_> {
@@ -86,6 +88,7 @@ impl Default for CheckOptions<'_> {
             tolerance_pct: 5,
             warn_at_pct: 80,
             fail_on_error: true,
+            max_headroom_pct: None,
         }
     }
 }
@@ -153,6 +156,20 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
                         FindingKind::Failure,
                         format!("`{}` {name} is {value}, over its budget of {cap}", m.name),
                     ));
+                } else if let Some(max_headroom) = options.max_headroom_pct {
+                    if *cap > 0 {
+                        let headroom = i128::from(*cap) - i128::from(value);
+                        if headroom * 100 > i128::from(*cap) * i128::from(max_headroom) {
+                            let headroom_pct = headroom * 100 / i128::from(*cap);
+                            out.push(finding(
+                                FindingKind::Warning,
+                                format!(
+                                    "`{}` {name} is {value}, {headroom_pct}% below its budget of {cap} (max headroom {max_headroom}%)",
+                                    m.name
+                                ),
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -465,5 +482,61 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(failures(&check(&r, &lenient)), 0);
+    }
+
+    #[test]
+    fn headroom_warnings_are_off_by_default() {
+        let budget = Budget::parse("[calls.a]\nfee = 50_000_000\n").unwrap();
+        let r = report(vec![measurement("a", 1_000, 300_000)]);
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                ..Default::default()
+            },
+        );
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn headroom_warns_when_value_is_below_cap_by_more_than_threshold() {
+        let budget = Budget::parse("[calls.a]\ninstructions = 1_000\nfee = 1_000\n").unwrap();
+        // instructions = 500 -> exactly 50% headroom (not > 50%); fee = 499 -> 50.1% headroom (> 50%)
+        let r = report(vec![measurement("a", 500, 499)]);
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                max_headroom_pct: Some(50),
+                ..Default::default()
+            },
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].kind, FindingKind::Warning);
+        assert!(f[0].message.contains("`a`"), "{f:?}");
+        assert!(f[0].message.contains("fee"), "{f:?}");
+        assert!(f[0].message.contains("499"), "{f:?}");
+        assert!(f[0].message.contains("1000"), "{f:?}");
+    }
+
+    #[test]
+    fn headroom_includes_wildcard_caps() {
+        let budget = Budget::parse("[calls.\"*\"]\nfee = 10_000\n").unwrap();
+        let r = report(vec![
+            measurement("a", 1_000, 1_000),
+            measurement("b", 1_000, 8_000),
+        ]);
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                max_headroom_pct: Some(50),
+                ..Default::default()
+            },
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].kind, FindingKind::Warning);
+        assert!(f[0].message.starts_with("`a` fee is 1000"), "{f:?}");
+        assert!(f[0].message.contains("10000"), "{f:?}");
     }
 }
