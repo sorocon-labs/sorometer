@@ -25,7 +25,6 @@
 | `calls.repeat` | integer, at least 1 | `1` | Run this many times and measure the last run |
 | `calls.advance_seconds` | integer | `0` | Move the clock forward before each run (and the sequence by one ledger per five seconds) |
 | `calls.expect` | `"ok"` or `"error"` | `"ok"` | With `"error"`, the call must fail and its failure path is measured |
-| `calls.expect_error` | text | | Implies `expect = "error"` and passes only if the failure message contains this text (for example `"Error(Contract, #3)"`). Cannot be combined with `expect = "ok"` |
 
 Names are shared between accounts, tokens and contracts, so each must be unique. Calls run in order on one ledger: later calls see what earlier calls wrote. Authorization is mocked, so every `require_auth` passes.
 
@@ -107,6 +106,9 @@ Caps can be plain integers or strings with units:
 |---|---|---|
 | `config` | `sorometer.toml` | Scenario file |
 | `baseline` | none | Baseline report; skipped if the file does not exist |
+| `baseline-from-branch` | | Branch name (for example `main`) to take the baseline from: the report artifact of the latest successful run of the same workflow on that branch. Skips comparison with a notice if there is none (requires `actions: read`) |
+| `baseline-artifact` | `sorometer-report` | Artifact name to download when `baseline-from-branch` is set |
+| `github-token` | `github.token` | Token used to download the baseline artifact |
 | `budget` | none | Budget file |
 | `tolerance` | `5` | Allowed growth in percent |
 | `output` | `sorometer-report.json` | Where the JSON report is written |
@@ -114,4 +116,4 @@ Caps can be plain integers or strings with units:
 
 The action builds sorometer from its own checkout, runs the scenario and appends the Markdown report to the job summary.
 
-The composite action caches the compiled `sorometer` binary with `actions/cache@v4`, keyed on the runner OS, architecture, and action commit SHA, so subsequent runs on the same ref skip compilation.
+The composite action caches the compiled `sorometer` binary with `actions/cache@v4`, keyed on the runner OS, architecture and a hash of the action's Rust sources, so later runs of the same sorometer version skip compilation and a new version always rebuilds.
