@@ -116,7 +116,12 @@ fn ordered_measurements(
     items
 }
 
-fn rows(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> Vec<Vec<String>> {
+fn rows(
+    report: &Report,
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+    show_time: bool,
+) -> Vec<Vec<String>> {
     ordered_measurements(report, sort_by)
         .into_iter()
         .map(|m| {
@@ -128,11 +133,15 @@ fn rows(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> Vec<Vec<
                             .iter()
                             .map(|&c| cell(report, c, c.value(m), human_bytes)),
                     );
+                    if show_time {
+                        row.push(format!("{} ms", thousands(m.elapsed_ms as i64)));
+                    }
                 }
                 // The message goes under the table, so a long error does not
                 // widen every column.
                 Outcome::Error { .. } => {
-                    row.extend(std::iter::repeat_n("-".to_string(), COLUMNS.len()));
+                    let count = COLUMNS.len() + usize::from(show_time);
+                    row.extend(std::iter::repeat_n("-".to_string(), count));
                 }
             }
             row
@@ -152,8 +161,15 @@ fn errors(report: &Report) -> Vec<String> {
 }
 
 fn headers() -> Vec<String> {
+    headers_with_time(false)
+}
+
+fn headers_with_time(show_time: bool) -> Vec<String> {
     let mut h = vec!["Call".to_string()];
     h.extend(COLUMNS.iter().map(|&c| header(c).to_string()));
+    if show_time {
+        h.push("Time".to_string());
+    }
     h
 }
 
@@ -200,8 +216,11 @@ fn markdown_table(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
     out
 }
 
-fn table(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> String {
-    let mut out = aligned(&headers(), &rows(report, human_bytes, sort_by));
+fn table(report: &Report, human_bytes: bool, sort_by: Option<Metric>, show_time: bool) -> String {
+    let mut out = aligned(
+        &headers_with_time(show_time),
+        &rows(report, human_bytes, sort_by, show_time),
+    );
     out.extend(errors(report));
     out.push(String::new());
     out.push(format!(
@@ -216,8 +235,16 @@ fn markdown_cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
 }
 
-fn markdown(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> String {
-    let mut out = markdown_table(&headers(), &rows(report, human_bytes, sort_by));
+fn markdown(
+    report: &Report,
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+    show_time: bool,
+) -> String {
+    let mut out = markdown_table(
+        &headers_with_time(show_time),
+        &rows(report, human_bytes, sort_by, show_time),
+    );
     let failed = errors(report);
     if !failed.is_empty() {
         out.push(String::new());
@@ -282,12 +309,25 @@ pub fn render_sorted(
     human_bytes: bool,
     sort_by: Option<Metric>,
 ) -> String {
+    render_with_time(report, findings, format, human_bytes, sort_by, false)
+}
+
+/// Renders a report with optional binary byte units, metric sorting, and an
+/// optional wall-clock `Time` column for table and Markdown output.
+pub fn render_with_time(
+    report: &Report,
+    findings: &[Finding],
+    format: Format,
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+    show_time: bool,
+) -> String {
     let mut out = match format {
         Format::Json => {
             return serde_json::to_string_pretty(report).expect("reports always serialize")
         }
-        Format::Table => table(report, human_bytes, sort_by),
-        Format::Markdown => markdown(report, human_bytes, sort_by),
+        Format::Table => table(report, human_bytes, sort_by, show_time),
+        Format::Markdown => markdown(report, human_bytes, sort_by, show_time),
     };
     push_findings(&mut out, findings, format);
     out
@@ -694,5 +734,26 @@ mod tests {
             out.find("expensive").unwrap() < out.find("cheap").unwrap(),
             "{out}"
         );
+    }
+
+    #[test]
+    fn show_time_adds_time_column_to_table_and_markdown_only_when_enabled() {
+        let mut m = measurement("timed", 1_000, 100);
+        m.elapsed_ms = 1_234;
+        let r = report(vec![m]);
+
+        let default_table = render(&r, &[], Format::Table);
+        assert!(!default_table.contains("Time"), "{default_table}");
+
+        let timed_table = render_with_time(&r, &[], Format::Table, false, None, true);
+        assert!(timed_table.contains("Time"), "{timed_table}");
+        assert!(timed_table.contains("1,234 ms"), "{timed_table}");
+
+        let timed_md = render_with_time(&r, &[], Format::Markdown, false, None, true);
+        assert!(timed_md.contains("| Time |"), "{timed_md}");
+        assert!(timed_md.contains("| 1,234 ms |"), "{timed_md}");
+
+        let json = render(&r, &[], Format::Json);
+        assert!(json.contains("\"elapsed_ms\": 1234"), "{json}");
     }
 }

@@ -6,7 +6,7 @@ use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
-    check, render_diff_sorted, render_findings, render_sorted, Budget, CheckOptions, Finding,
+    check, render_diff_sorted, render_findings, render_with_time, Budget, CheckOptions, Finding,
     FindingKind, Format, Metric, Report, METRICS,
 };
 
@@ -79,6 +79,9 @@ enum Command {
         /// Warn when a measured value is below its budget cap by more than this share, in percent (1-100).
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
         max_headroom: Option<u32>,
+        /// Show a wall-clock `Time` column in table and Markdown output (JSON always includes `elapsed_ms`).
+        #[arg(long)]
+        time: bool,
         #[command(flatten)]
         check: CheckArgs,
     },
@@ -162,10 +165,11 @@ fn report_and_check(
     quiet: bool,
     human_bytes: bool,
     sort_by: Option<Metric>,
+    show_time: bool,
 ) -> bool {
     let findings = check(report, options);
     print_result(
-        || render_sorted(report, &findings, format, human_bytes, sort_by),
+        || render_with_time(report, &findings, format, human_bytes, sort_by, show_time),
         &findings,
         format,
         quiet,
@@ -181,6 +185,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             budget,
             allow_errors,
             max_headroom,
+            time,
             check,
         } => {
             let format = format_of(&check.format)?;
@@ -215,6 +220,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 check.quiet,
                 check.human,
                 sort_by,
+                time,
             ))
         }
         Command::Compare {

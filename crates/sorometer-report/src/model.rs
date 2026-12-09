@@ -66,6 +66,10 @@ pub struct Measurement {
     pub outcome: Outcome,
     pub resources: Resources,
     pub fee: Fee,
+    /// Host wall-clock duration of the measured invocation, in milliseconds.
+    /// Excluded from budget and baseline checks because wall time varies across machines.
+    #[serde(default)]
+    pub elapsed_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +242,7 @@ pub(crate) mod fixtures {
                 total: fee,
                 ..Fee::default()
             },
+            elapsed_ms: 0,
         }
     }
 
@@ -305,5 +310,20 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("is not a sorometer report"), "{err}");
+    }
+
+    #[test]
+    fn older_report_without_elapsed_ms_deserializes_with_zero() {
+        let r = report(vec![measurement("a", 10, 20)]);
+        let mut value = serde_json::to_value(&r).unwrap();
+        value["measurements"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("elapsed_ms");
+        let legacy_json = serde_json::to_string(&value).unwrap();
+        assert!(!legacy_json.contains("elapsed_ms"));
+        let parsed = Report::from_json(&legacy_json).unwrap();
+        assert_eq!(parsed.measurements[0].elapsed_ms, 0);
+        assert_eq!(parsed, r);
     }
 }

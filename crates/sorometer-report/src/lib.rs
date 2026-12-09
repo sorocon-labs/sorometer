@@ -14,5 +14,5 @@ pub use model::{
 };
 pub use render::{
     render, render_diff, render_diff_sorted, render_diff_with_human_bytes, render_findings,
-    render_sorted, render_with_human_bytes, Format,
+    render_sorted, render_with_human_bytes, render_with_time, Format,
 };

@@ -83,6 +83,7 @@ Caps can be plain integers or strings with units:
 | `--format` | `table` | `table`, `markdown` or `json` |
 | `--human` | off | Use binary units (`KiB`, `MiB`, and so on) for byte metrics in table and Markdown output. JSON remains raw |
 | `--sort <metric>` | scenario order | Order table and Markdown rows by a metric, largest first (for example `--sort fee`). JSON keeps scenario order |
+| `--time` | off | Show a wall-clock `Time` column (in `ms`) in `sorometer run` table and Markdown output. JSON always includes `elapsed_ms` on each measurement; wall time is excluded from budget and baseline checks |
 
 ## Checks
 

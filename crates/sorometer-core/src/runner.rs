@@ -5,6 +5,7 @@ use std::{
     fs,
     panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
+    time::Instant,
 };
 
 use soroban_env_host::InvocationResourceLimits;
@@ -148,6 +149,7 @@ fn measure(
     let call_args = args(env, &call.args, names)?;
 
     let mut failure = None;
+    let mut elapsed_ms: u64 = 0;
     for _ in 0..call.repeat {
         if call.advance_seconds > 0 {
             let ledger = env.ledger().get();
@@ -164,6 +166,7 @@ fn measure(
                 l.sequence_number = sequence;
             });
         }
+        let started = Instant::now();
         let result = catch_unwind(AssertUnwindSafe(|| {
             env.try_invoke_contract::<Val, soroban_sdk::Error>(
                 &contract,
@@ -171,6 +174,7 @@ fn measure(
                 call_args.clone(),
             )
         }));
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         failure = match result {
             Ok(Ok(_)) => None,
             Ok(Err(Ok(e))) => Some(format!("{e:?}")),
@@ -200,6 +204,7 @@ fn measure(
                     outcome,
                     resources: Resources::default(),
                     fee: Fee::default(),
+                    elapsed_ms,
                 })
             }
         };
@@ -231,6 +236,7 @@ fn measure(
             persistent_entry_rent: fee.persistent_entry_rent,
             temporary_entry_rent: fee.temporary_entry_rent,
         },
+        elapsed_ms,
     })
 }
 

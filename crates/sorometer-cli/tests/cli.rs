@@ -284,3 +284,35 @@ fn warn_at_outside_1_to_100_exits_2() {
         .unwrap();
     assert!(ok.success());
 }
+
+#[test]
+fn time_flag_shows_elapsed_column_and_json_always_includes_elapsed_ms() {
+    let dir = scratch("time-flag");
+    let config = dir.join("sorometer.toml");
+    let report = dir.join("report.json");
+    fs::write(&config, TRANSFER).unwrap();
+
+    let default_out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .arg("-o")
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(default_out.status.success());
+    let default_stdout = String::from_utf8_lossy(&default_out.stdout);
+    assert!(!default_stdout.contains("Time"), "{default_stdout}");
+    let json = fs::read_to_string(&report).unwrap();
+    assert!(json.contains("\"elapsed_ms\":"), "{json}");
+
+    let timed_out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .arg("--time")
+        .output()
+        .unwrap();
+    assert!(timed_out.status.success());
+    let timed_stdout = String::from_utf8_lossy(&timed_out.stdout);
+    assert!(timed_stdout.contains("Time"), "{timed_stdout}");
+    assert!(timed_stdout.contains(" ms"), "{timed_stdout}");
+}
