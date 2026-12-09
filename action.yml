@@ -157,3 +157,4 @@ runs:
         name: ${{ inputs.artifact-name }}
         path: ${{ inputs.working-directory }}/${{ inputs.output }}
         if-no-files-found: ignore
+        overwrite: true
