@@ -46,11 +46,16 @@ Names are shared between accounts, tokens and contracts, so each must be unique.
 Per-call caps, checked with `--budget`:
 
 ```toml
-[calls."deposit"]
+[calls."*"]
 instructions = 5_000_000
-write_bytes = 2_000
 fee = 3_000_000
+
+[calls."deposit"]
+instructions = 7_000_000
+write_bytes = 2_000
 ```
+
+The wildcard caps apply to calls without their own table. A named table fully replaces the wildcard caps for that call.
 
 | Metric | Measures |
 |---|---|

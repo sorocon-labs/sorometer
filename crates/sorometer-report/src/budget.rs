@@ -137,12 +137,9 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
         }
     }
     if let Some(budget) = options.budget {
-        for (call, caps) in &budget.calls {
-            let Some(m) = report.get(call) else {
-                out.push(finding(
-                    FindingKind::Warning,
-                    format!("budget names `{call}`, which the scenario does not run"),
-                ));
+        let wildcard = budget.calls.get("*");
+        for m in &report.measurements {
+            let Some(caps) = budget.calls.get(&m.name).or(wildcard) else {
                 continue;
             };
             if m.outcome != Outcome::Ok {
@@ -154,9 +151,17 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
                 if value > *cap {
                     out.push(finding(
                         FindingKind::Failure,
-                        format!("`{call}` {name} is {value}, over its budget of {cap}"),
+                        format!("`{}` {name} is {value}, over its budget of {cap}", m.name),
                     ));
                 }
+            }
+        }
+        for call in budget.calls.keys().filter(|call| call.as_str() != "*") {
+            if report.get(call).is_none() {
+                out.push(finding(
+                    FindingKind::Warning,
+                    format!("budget names `{call}`, which the scenario does not run"),
+                ));
             }
         }
     }
@@ -265,6 +270,50 @@ mod tests {
         );
         assert_eq!(failures(&f), 1);
         assert!(f[0].message.contains("over its budget of 1000"), "{f:?}");
+    }
+
+    #[test]
+    fn wildcard_budget_applies_to_calls_without_named_budgets() {
+        let budget = Budget::parse("[calls.\"*\"]\ninstructions = 1_000\n").unwrap();
+        let r = report(vec![
+            measurement("a", 2_000, 10),
+            measurement("b", 3_000, 10),
+        ]);
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                ..Default::default()
+            },
+        );
+        assert_eq!(failures(&f), 2, "{f:?}");
+        assert!(f.iter().any(|finding| finding.message.starts_with("`a`")));
+        assert!(f.iter().any(|finding| finding.message.starts_with("`b`")));
+    }
+
+    #[test]
+    fn named_budget_replaces_wildcard_caps() {
+        let budget = Budget::parse(
+            "[calls.\"*\"]\ninstructions = 1_000\nfee = 1\n[calls.a]\ninstructions = 2_000\n",
+        )
+        .unwrap();
+        let r = report(vec![
+            measurement("a", 1_500, 10),
+            measurement("b", 1_500, 10),
+        ]);
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                ..Default::default()
+            },
+        );
+        assert_eq!(failures(&f), 2, "{f:?}");
+        assert!(f.iter().all(|finding| finding.message.starts_with("`b`")));
+        assert!(f
+            .iter()
+            .any(|finding| finding.message.contains("instructions")));
+        assert!(f.iter().any(|finding| finding.message.contains("fee")));
     }
 
     #[test]
