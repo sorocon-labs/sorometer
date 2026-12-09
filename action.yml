@@ -21,7 +21,7 @@ inputs:
     description: Artifact name to fetch when baseline-from-branch is set
     default: sorometer-report
   github-token:
-    description: "GitHub token used to download baseline artifacts (requires actions: read)"
+    description: "GitHub token used to download baseline artifacts (requires actions: read) and post PR comments when comment is true (requires pull-requests: write)"
     default: ${{ github.token }}
   budget:
     description: A TOML file of per-call caps
@@ -38,9 +38,6 @@ inputs:
   comment:
     description: "Post or update the Markdown report as a pull request comment (requires pull-requests: write)"
     default: "false"
-  github-token:
-    description: Token used to post pull request comments when comment is true
-    default: ${{ github.token }}
 
 outputs:
   report:
