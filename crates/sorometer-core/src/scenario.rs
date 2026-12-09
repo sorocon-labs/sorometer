@@ -13,22 +13,16 @@ use crate::args::{is_symbol, parse_arg, Arg, ArgError};
 
 // === Types
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug)]
 pub struct Scenario {
-    #[serde(default)]
     pub ledger: LedgerSpec,
     /// Accounts to generate, referred to as `@name` in arguments.
-    #[serde(default)]
     pub accounts: Vec<String>,
     /// Stellar Asset Contracts to deploy, referred to as `@name`.
-    #[serde(default)]
     pub tokens: Vec<TokenSpec>,
-    #[serde(default)]
     pub contracts: Vec<ContractSpec>,
     pub calls: Vec<Call>,
     /// Directory the scenario was loaded from; WASM paths are relative to it.
-    #[serde(skip)]
     pub root: PathBuf,
 }
 
@@ -118,23 +112,101 @@ pub enum Expect {
     Error,
 }
 
+/// A duration in seconds as written: either a non-negative integer or a string
+/// made of `<number><unit>` parts with `s`, `m`, `h`, or `d` (such as `"2h"`
+/// or `"1d 12h"`).
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(untagged)]
+enum DurationInput {
+    Uint(u64),
+    Int(i64),
+    Text(String),
+}
+
+impl Default for DurationInput {
+    fn default() -> Self {
+        DurationInput::Int(0)
+    }
+}
+
+fn parse_duration(call: &str, input: &DurationInput) -> Result<u64, ScenarioError> {
+    let invalid = |value: String, reason: &str| ScenarioError::InvalidDuration {
+        call: call.into(),
+        value,
+        reason: reason.into(),
+    };
+    match input {
+        DurationInput::Uint(n) => Ok(*n),
+        DurationInput::Int(n) => {
+            u64::try_from(*n).map_err(|_| invalid(n.to_string(), "duration must not be negative"))
+        }
+        DurationInput::Text(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(invalid(
+                    raw.clone(),
+                    "duration must not be empty (expected e.g. `2h` or `1d 12h`)",
+                ));
+            }
+            let mut total: u64 = 0;
+            for part in trimmed.split_whitespace() {
+                let unit_start = part
+                    .find(|c: char| !c.is_ascii_digit() && c != '_')
+                    .ok_or_else(|| {
+                        invalid(
+                            raw.clone(),
+                            &format!("missing unit in `{part}` (use `s`, `m`, `h`, or `d`)"),
+                        )
+                    })?;
+                let (num_str, unit) = part.split_at(unit_start);
+                if num_str.is_empty() {
+                    return Err(invalid(
+                        raw.clone(),
+                        &format!("missing number before `{unit}` in `{part}`"),
+                    ));
+                }
+                let amount: u64 = num_str.replace('_', "").parse().map_err(|_| {
+                    invalid(
+                        raw.clone(),
+                        &format!("`{num_str}` is too large or not a valid integer"),
+                    )
+                })?;
+                let multiplier: u64 = match unit {
+                    "s" => 1,
+                    "m" => 60,
+                    "h" => 3_600,
+                    "d" => 86_400,
+                    _ => {
+                        return Err(invalid(
+                            raw.clone(),
+                            &format!("unknown unit `{unit}` (expected `s`, `m`, `h`, or `d`)"),
+                        ));
+                    }
+                };
+                let seconds = amount
+                    .checked_mul(multiplier)
+                    .ok_or_else(|| invalid(raw.clone(), "duration overflows u64 seconds"))?;
+                total = total
+                    .checked_add(seconds)
+                    .ok_or_else(|| invalid(raw.clone(), "duration overflows u64 seconds"))?;
+            }
+            Ok(total)
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Call {
     /// Unique name; budgets and baselines refer to the call by it.
     pub name: String,
     pub contract: String,
     pub function: String,
-    #[serde(default)]
     pub args: Vec<String>,
     /// Run the call this many times and measure the last run, so storage is
     /// in its steady state.
-    #[serde(default = "Call::default_repeat")]
     pub repeat: u32,
     /// Seconds to move the ledger clock forward before each run.
-    #[serde(default)]
     pub advance_seconds: u64,
-    #[serde(default)]
     pub expect: Expect,
 }
 
@@ -142,6 +214,36 @@ impl Call {
     fn default_repeat() -> u32 {
         1
     }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawScenario {
+    #[serde(default)]
+    ledger: LedgerSpec,
+    #[serde(default)]
+    accounts: Vec<String>,
+    #[serde(default)]
+    tokens: Vec<TokenSpec>,
+    #[serde(default)]
+    contracts: Vec<ContractSpec>,
+    calls: Vec<RawCall>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCall {
+    name: String,
+    contract: String,
+    function: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default = "Call::default_repeat")]
+    repeat: u32,
+    #[serde(default)]
+    advance_seconds: DurationInput,
+    #[serde(default)]
+    expect: Expect,
 }
 
 #[derive(Debug, Error)]
@@ -176,6 +278,12 @@ pub enum ScenarioError {
     InvalidFunction { call: String, function: String },
     #[error("call `{0}`: repeat must be at least 1")]
     ZeroRepeat(String),
+    #[error("call `{call}`: invalid `advance_seconds` value `{value}`: {reason}")]
+    InvalidDuration {
+        call: String,
+        value: String,
+        reason: String,
+    },
     #[error("the scenario has no calls")]
     NoCalls,
 }
@@ -202,10 +310,31 @@ impl Scenario {
     /// Parses and validates a scenario. WASM paths are resolved later, against
     /// `root`.
     pub fn parse(text: &str) -> Result<Scenario, ScenarioError> {
-        let scenario: Scenario = toml::from_str(text).map_err(|source| ScenarioError::Parse {
+        let raw: RawScenario = toml::from_str(text).map_err(|source| ScenarioError::Parse {
             path: PathBuf::new(),
             source: Box::new(source),
         })?;
+        let mut calls = Vec::with_capacity(raw.calls.len());
+        for c in raw.calls {
+            let advance_seconds = parse_duration(&c.name, &c.advance_seconds)?;
+            calls.push(Call {
+                name: c.name,
+                contract: c.contract,
+                function: c.function,
+                args: c.args,
+                repeat: c.repeat,
+                advance_seconds,
+                expect: c.expect,
+            });
+        }
+        let scenario = Scenario {
+            ledger: raw.ledger,
+            accounts: raw.accounts,
+            tokens: raw.tokens,
+            contracts: raw.contracts,
+            calls,
+            root: PathBuf::new(),
+        };
         scenario.validate()?;
         Ok(scenario)
     }
@@ -470,5 +599,95 @@ function = "decimals"
             s.wasm_path(&s.contracts[0]),
             PathBuf::from("bench").join("counter.wasm")
         );
+    }
+
+    #[test]
+    fn advance_seconds_accepts_integers_and_duration_strings() {
+        let with_advance = |val: &str| {
+            format!(
+                r#"
+accounts = ["alice"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "tick"
+contract = "usdc"
+function = "decimals"
+advance_seconds = {val}
+"#
+            )
+        };
+        assert_eq!(
+            Scenario::parse(&with_advance("90")).unwrap().calls[0].advance_seconds,
+            90
+        );
+        assert_eq!(
+            Scenario::parse(&with_advance("\"0s\"")).unwrap().calls[0].advance_seconds,
+            0
+        );
+        assert_eq!(
+            Scenario::parse(&with_advance("\"45s\"")).unwrap().calls[0].advance_seconds,
+            45
+        );
+        assert_eq!(
+            Scenario::parse(&with_advance("\"15m\"")).unwrap().calls[0].advance_seconds,
+            900
+        );
+        assert_eq!(
+            Scenario::parse(&with_advance("\"2h\"")).unwrap().calls[0].advance_seconds,
+            7_200
+        );
+        assert_eq!(
+            Scenario::parse(&with_advance("\"1d 12h\"")).unwrap().calls[0].advance_seconds,
+            129_600
+        );
+        assert_eq!(
+            Scenario::parse(&with_advance("\"1d 2h 3m 4s\""))
+                .unwrap()
+                .calls[0]
+                .advance_seconds,
+            86_400 + 7_200 + 180 + 4
+        );
+    }
+
+    #[test]
+    fn advance_seconds_rejects_bad_units_negative_and_overflow() {
+        let with_advance = |val: &str| {
+            format!(
+                r#"
+accounts = ["alice"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "tick"
+contract = "usdc"
+function = "decimals"
+advance_seconds = {val}
+"#
+            )
+        };
+        let bad_unit = err(&with_advance("\"2w\""));
+        assert!(bad_unit.contains("call `tick`"), "{bad_unit}");
+        assert!(bad_unit.contains("unknown unit `w`"), "{bad_unit}");
+
+        let empty = err(&with_advance("\"\""));
+        assert!(empty.contains("call `tick`"), "{empty}");
+
+        let missing_unit = err(&with_advance("\"120\""));
+        assert!(missing_unit.contains("call `tick`"), "{missing_unit}");
+        assert!(missing_unit.contains("missing unit"), "{missing_unit}");
+
+        let neg = err(&with_advance("-5"));
+        assert!(neg.contains("call `tick`"), "{neg}");
+
+        let overflow = err(&with_advance("\"9999999999999999999d\""));
+        assert!(overflow.contains("call `tick`"), "{overflow}");
+        assert!(overflow.contains("overflow"), "{overflow}");
     }
 }
