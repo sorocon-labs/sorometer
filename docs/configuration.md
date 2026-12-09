@@ -25,6 +25,8 @@
 | `calls.repeat` | integer, at least 1 | `1` | Run this many times and measure the last run |
 | `calls.advance_seconds` | integer | `0` | Move the clock forward before each run (and the sequence by one ledger per five seconds) |
 | `calls.expect` | `"ok"` or `"error"` | `"ok"` | With `"error"`, the call must fail and its failure path is measured |
+| `calls.auth` | `"mock"` or `"strict"` | `"mock"` | `"mock"` mocks every `require_auth` check; `"strict"` uses `mock_auths` so missing or wrong authorizations fail |
+| `calls.invoker` | account or contract name | none | Authorized invoker for `auth = "strict"` (`"alice"` or `"@alice"`). When omitted in strict mode, no authorization is mocked |
 | `calls.expect_error` | text | | Implies `expect = "error"` and passes only if the failure message contains this text (for example `"Error(Contract, #3)"`). Cannot be combined with `expect = "ok"` |
 
 Names are shared between accounts, tokens and contracts, so each must be unique. Calls run in order on one ledger: later calls see what earlier calls wrote. Authorization is mocked, so every `require_auth` passes.

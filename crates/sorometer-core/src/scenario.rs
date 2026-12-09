@@ -118,6 +118,16 @@ pub enum Expect {
     Error,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthMode {
+    /// Mock every `require_auth` check (default).
+    #[default]
+    Mock,
+    /// Only authorize the explicit `invoker` for this call (or no one if omitted).
+    Strict,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Call {
@@ -136,6 +146,12 @@ pub struct Call {
     pub advance_seconds: u64,
     #[serde(default)]
     pub expect: Expect,
+    /// Authorization mode for this call (`"mock"` or `"strict"`).
+    #[serde(default)]
+    pub auth: AuthMode,
+    /// Account or contract name authorized to invoke this call when `auth = "strict"`.
+    #[serde(default)]
+    pub invoker: Option<String>,
 }
 
 impl Call {
@@ -292,6 +308,15 @@ impl Scenario {
             }
             if call.repeat == 0 {
                 return Err(ScenarioError::ZeroRepeat(call.name.clone()));
+            }
+            if let Some(invoker) = &call.invoker {
+                let invoker_name = invoker.strip_prefix('@').unwrap_or(invoker);
+                if !addresses.contains(invoker_name) {
+                    return Err(unknown(
+                        format!("call `{}` invoker", call.name),
+                        invoker_name,
+                    ));
+                }
             }
             check_args(format!("call `{}`", call.name), &call.args)?;
         }

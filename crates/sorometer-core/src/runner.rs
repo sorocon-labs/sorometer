@@ -11,6 +11,7 @@ use soroban_env_host::InvocationResourceLimits;
 use soroban_sdk::{
     testutils::{
         cost_estimate::NetworkInvocationResourceLimits, Address as _, EnvTestConfig, Ledger,
+        MockAuth, MockAuthInvoke,
     },
     token::StellarAssetClient,
     Address, Env, Symbol, Val, Vec as SorobanVec,
@@ -20,7 +21,7 @@ use thiserror::Error;
 
 use crate::{
     args::{parse_arg, ArgError},
-    scenario::{Call, Expect, Scenario},
+    scenario::{AuthMode, Call, Expect, Scenario},
     SOROBAN_SDK_VERSION,
 };
 
@@ -163,6 +164,28 @@ fn measure(
                 l.timestamp = timestamp;
                 l.sequence_number = sequence;
             });
+        }
+        match call.auth {
+            AuthMode::Mock => {
+                env.mock_all_auths();
+            }
+            AuthMode::Strict => {
+                if let Some(invoker) = &call.invoker {
+                    let invoker_name = invoker.strip_prefix('@').unwrap_or(invoker);
+                    let invoker_addr = &names[invoker_name];
+                    env.mock_auths(&[MockAuth {
+                        address: invoker_addr,
+                        invoke: &MockAuthInvoke {
+                            contract: &contract,
+                            fn_name: &call.function,
+                            args: call_args.clone(),
+                            sub_invokes: &[],
+                        },
+                    }]);
+                } else {
+                    env.mock_auths(&[]);
+                }
+            }
         }
         let result = catch_unwind(AssertUnwindSafe(|| {
             env.try_invoke_contract::<Val, soroban_sdk::Error>(
@@ -404,5 +427,63 @@ function = "boo"
             err.contains("can't read WASM for contract `ghost`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn strict_auth_enforces_invoker_and_restores_mock_mode() {
+        let scenario = Scenario::parse(
+            r#"
+accounts = ["alice", "bob"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+mint = { alice = 1_000_000 }
+
+[[calls]]
+name = "strict_no_invoker"
+contract = "usdc"
+function = "transfer"
+args = ["@alice", "@bob", "i128:100"]
+auth = "strict"
+
+[[calls]]
+name = "strict_wrong_invoker"
+contract = "usdc"
+function = "transfer"
+args = ["@alice", "@bob", "i128:100"]
+auth = "strict"
+invoker = "bob"
+
+[[calls]]
+name = "strict_valid_invoker"
+contract = "usdc"
+function = "transfer"
+args = ["@alice", "@bob", "i128:100"]
+auth = "strict"
+invoker = "alice"
+
+[[calls]]
+name = "back_to_mock"
+contract = "usdc"
+function = "transfer"
+args = ["@alice", "@bob", "i128:100"]
+"#,
+        )
+        .unwrap();
+        let report = run(&scenario).unwrap();
+        assert!(matches!(
+            report.get("strict_no_invoker").unwrap().outcome,
+            Outcome::Error { .. }
+        ));
+        assert!(matches!(
+            report.get("strict_wrong_invoker").unwrap().outcome,
+            Outcome::Error { .. }
+        ));
+        assert_eq!(
+            report.get("strict_valid_invoker").unwrap().outcome,
+            Outcome::Ok
+        );
+        assert_eq!(report.get("back_to_mock").unwrap().outcome, Outcome::Ok);
     }
 }
