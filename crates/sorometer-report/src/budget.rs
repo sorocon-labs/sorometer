@@ -24,6 +24,20 @@ pub struct Budget {
 /// Metric name to cap. Names are those of `Metric::name`.
 pub type CallBudget = BTreeMap<String, i64>;
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBudget {
+    #[serde(default)]
+    calls: BTreeMap<String, BTreeMap<String, RawCap>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawCap {
+    Int(i64),
+    Str(String),
+}
+
 #[derive(Debug, Error)]
 pub enum BudgetError {
     #[error("budget file: {0}")]
@@ -34,23 +48,169 @@ pub enum BudgetError {
         metric: String,
         known: String,
     },
+    #[error("budget for `{call}`.{metric}: invalid cap `{raw}` ({reason})")]
+    InvalidCap {
+        call: String,
+        metric: String,
+        raw: String,
+        reason: String,
+    },
+}
+
+fn is_byte_metric(metric: Metric) -> bool {
+    matches!(
+        metric,
+        Metric::MemBytes | Metric::ReadBytes | Metric::WriteBytes | Metric::EventsBytes
+    )
+}
+
+fn parse_scaled_decimal(number: &str, scale: i128) -> Result<i64, String> {
+    let cleaned: String = number.chars().filter(|&c| c != '_').collect();
+    if cleaned.is_empty() || cleaned.starts_with('-') || cleaned.starts_with('+') {
+        return Err("expected a non-negative number".to_string());
+    }
+    if number.starts_with('_')
+        || number.ends_with('_')
+        || number.contains("__")
+        || number.contains("._")
+        || number.contains("_.")
+    {
+        return Err("misplaced underscore separator".to_string());
+    }
+
+    let mut parts = cleaned.split('.');
+    let whole_str = parts.next().unwrap_or("");
+    let frac_str = parts.next();
+    if parts.next().is_some() {
+        return Err("multiple decimal points".to_string());
+    }
+    if whole_str.is_empty() || !whole_str.chars().all(|c| c.is_ascii_digit()) {
+        return Err("expected digits".to_string());
+    }
+
+    let whole: i128 = whole_str
+        .parse()
+        .map_err(|_| "number is too large".to_string())?;
+    let mut total = whole
+        .checked_mul(scale)
+        .ok_or_else(|| "cap overflows i64".to_string())?;
+
+    if let Some(frac) = frac_str {
+        if frac.is_empty() || !frac.chars().all(|c| c.is_ascii_digit()) {
+            return Err("expected digits after decimal point".to_string());
+        }
+        let frac_trimmed = frac.trim_end_matches('0');
+        if !frac_trimmed.is_empty() {
+            let digits = u32::try_from(frac_trimmed.len())
+                .map_err(|_| "too many fractional digits".to_string())?;
+            let denom = 10_i128
+                .checked_pow(digits)
+                .ok_or_else(|| "too many fractional digits".to_string())?;
+            let frac_val: i128 = frac_trimmed
+                .parse()
+                .map_err(|_| "fractional part is too large".to_string())?;
+            let numerator = frac_val
+                .checked_mul(scale)
+                .ok_or_else(|| "cap overflows i64".to_string())?;
+            if numerator % denom != 0 {
+                return Err("fractional value is not a whole number of base units".to_string());
+            }
+            total = total
+                .checked_add(numerator / denom)
+                .ok_or_else(|| "cap overflows i64".to_string())?;
+        }
+    }
+
+    i64::try_from(total).map_err(|_| "cap overflows i64".to_string())
+}
+
+fn parse_cap_str(
+    call: &str,
+    metric_name: &str,
+    metric: Metric,
+    raw: &str,
+) -> Result<i64, BudgetError> {
+    let trimmed = raw.trim();
+    let invalid = |reason: String| BudgetError::InvalidCap {
+        call: call.to_string(),
+        metric: metric_name.to_string(),
+        raw: raw.to_string(),
+        reason,
+    };
+    if trimmed.is_empty() {
+        return Err(invalid("empty cap".to_string()));
+    }
+
+    let num_end = trimmed
+        .find(|c: char| !c.is_ascii_digit() && c != '_' && c != '.')
+        .unwrap_or(trimmed.len());
+    let (num_part, unit_part) = trimmed.split_at(num_end);
+    let unit = unit_part.trim();
+
+    if num_part.is_empty() {
+        return Err(invalid("missing number".to_string()));
+    }
+
+    let scale: i128 = if unit.is_empty() {
+        if num_part.contains('.') {
+            return Err(invalid("unitless cap must be an integer".to_string()));
+        }
+        1
+    } else if is_byte_metric(metric) {
+        match unit {
+            "B" => 1,
+            "KB" => 1_000,
+            "KiB" => 1_024,
+            "MB" => 1_000_000,
+            "MiB" => 1_048_576,
+            _ => {
+                return Err(invalid(format!(
+                    "unit `{unit}` is not valid for byte metric `{metric_name}` (expected B, KB, KiB, MB or MiB)"
+                )));
+            }
+        }
+    } else if metric == Metric::Fee {
+        match unit {
+            "stroops" => 1,
+            "XLM" => 10_000_000,
+            _ => {
+                return Err(invalid(format!(
+                    "unit `{unit}` is not valid for `fee` (expected stroops or XLM)"
+                )));
+            }
+        }
+    } else {
+        return Err(invalid(format!(
+            "unit `{unit}` is not valid for `{metric_name}` (expected a plain integer, optionally with `_` separators)"
+        )));
+    };
+
+    parse_scaled_decimal(num_part, scale).map_err(invalid)
 }
 
 impl Budget {
     pub fn parse(text: &str) -> Result<Budget, BudgetError> {
-        let budget: Budget = toml::from_str(text)?;
-        for (call, caps) in &budget.calls {
-            for metric in caps.keys() {
-                if Metric::from_name(metric).is_none() {
+        let raw: RawBudget = toml::from_str(text)?;
+        let mut calls = BTreeMap::new();
+        for (call, raw_caps) in raw.calls {
+            let mut caps = BTreeMap::new();
+            for (metric_name, raw_cap) in raw_caps {
+                let Some(metric) = Metric::from_name(&metric_name) else {
                     return Err(BudgetError::UnknownMetric {
-                        call: call.clone(),
-                        metric: metric.clone(),
+                        call,
+                        metric: metric_name,
                         known: METRICS.map(Metric::name).join(", "),
                     });
-                }
+                };
+                let value = match raw_cap {
+                    RawCap::Int(v) => v,
+                    RawCap::Str(s) => parse_cap_str(&call, &metric_name, metric, &s)?,
+                };
+                caps.insert(metric_name, value);
             }
+            calls.insert(call, caps);
         }
-        Ok(budget)
+        Ok(Budget { calls })
     }
 }
 
