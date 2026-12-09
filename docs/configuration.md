@@ -39,6 +39,7 @@ Names are shared between accounts, tokens and contracts, so each must be unique.
 | `symbol:` | `symbol:hello` (at most 32 of a-z, A-Z, 0-9, _) |
 | `string:` | `string:any text, even with: colons` |
 | `bytes:` | `bytes:0xdeadbeef` (hex, `0x` optional) |
+| `bytesn:` | `bytesn:0x...` (fixed-length `BytesN<N>`, hex, `0x` optional; lengths `1, 2, 4, 8, 16, 20, 32, 33, 48, 64, 65, 96, 128`) |
 | `address:@name` or `@name` | `@alice` |
 | `void` | `void` |
 
