@@ -89,6 +89,28 @@ jobs:
           test "$OUTCOME" = failure
           test "$FAILED" = true
           test "$FINDINGS" -ge 1
+      - name: Action annotation formatting and escaping
+        shell: bash
+        run: |
+          log=$(mktemp)
+          printf -- '- FAIL: counter grew by 12%%\r\n- warning: tight cap at 95%%\n- ok: ignored line\n' > "$log"
+          out=$(
+            while IFS= read -r line; do
+              case "$line" in
+                "- FAIL: "*) level=error; msg=${line#"- FAIL: "} ;;
+                "- warning: "*) level=warning; msg=${line#"- warning: "} ;;
+                *) continue ;;
+              esac
+              msg=${msg//%/%25}
+              msg=${msg//$'\r'/%0D}
+              msg=${msg//$'\n'/%0A}
+              printf '::%s title=sorometer::%s\n' "$level" "$msg"
+            done < "$log"
+          )
+          printf '%s\n' "$out"
+          test "$(printf '%s\n' "$out" | wc -l)" -eq 2
+          printf '%s\n' "$out" | grep -Fx '::error title=sorometer::counter grew by 12%25%0D'
+          printf '%s\n' "$out" | grep -Fx '::warning title=sorometer::tight cap at 95%25'
       - name: Run sorometer from a subdirectory
         uses: ./
         with:

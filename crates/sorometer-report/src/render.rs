@@ -138,10 +138,25 @@ fn cell(report: &Report, metric: Metric, n: i64, human_bytes: bool) -> String {
     }
 }
 
-fn rows(report: &Report, human_bytes: bool) -> Vec<Vec<String>> {
-    report
-        .measurements
-        .iter()
+fn ordered_measurements(
+    report: &Report,
+    sort_by: Option<Metric>,
+) -> Vec<&crate::model::Measurement> {
+    let mut items: Vec<&crate::model::Measurement> = report.measurements.iter().collect();
+    if let Some(metric) = sort_by {
+        items.sort_by(|a, b| match (&a.outcome, &b.outcome) {
+            (Outcome::Ok, Outcome::Ok) => metric.value(b).cmp(&metric.value(a)),
+            (Outcome::Ok, Outcome::Error { .. }) => std::cmp::Ordering::Less,
+            (Outcome::Error { .. }, Outcome::Ok) => std::cmp::Ordering::Greater,
+            (Outcome::Error { .. }, Outcome::Error { .. }) => std::cmp::Ordering::Equal,
+        });
+    }
+    items
+}
+
+fn rows(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> Vec<Vec<String>> {
+    ordered_measurements(report, sort_by)
+        .into_iter()
         .map(|m| {
             let mut row = vec![m.name.clone()];
             match &m.outcome {
@@ -251,8 +266,8 @@ fn failed_totals_note(failed: usize) -> String {
     format!("Total excludes {failed} failed {noun}.")
 }
 
-fn table(report: &Report, human_bytes: bool, totals: bool) -> String {
-    let mut table_rows = rows(report, human_bytes);
+fn table(report: &Report, human_bytes: bool, sort_by: Option<Metric>, totals: bool) -> String {
+    let mut table_rows = rows(report, human_bytes, sort_by);
     let mut excluded_failed = 0usize;
     if totals {
         let (total_row, failed) = totals_row(report, human_bytes);
@@ -277,8 +292,8 @@ fn markdown_cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
 }
 
-fn markdown(report: &Report, human_bytes: bool, totals: bool) -> String {
-    let mut table_rows = rows(report, human_bytes);
+fn markdown(report: &Report, human_bytes: bool, sort_by: Option<Metric>, totals: bool) -> String {
+    let mut table_rows = rows(report, human_bytes, sort_by);
     let mut excluded_failed = 0usize;
     if totals {
         let (total_row, failed) = totals_row(report, human_bytes);
@@ -341,24 +356,38 @@ pub fn render_with_human_bytes(
     format: Format,
     human_bytes: bool,
 ) -> String {
-    render_with_options(report, findings, format, human_bytes, false)
+    render_sorted(report, findings, format, human_bytes, None)
 }
 
-/// Renders a report with optional human-readable byte units and a `total` row.
-/// JSON output always retains raw numeric values without a synthetic total row.
+/// Renders a report, optionally formatting byte metrics with binary units and
+/// sorting table/Markdown rows by `sort_by` (largest first). JSON always keeps
+/// scenario order and raw numeric values.
+pub fn render_sorted(
+    report: &Report,
+    findings: &[Finding],
+    format: Format,
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+) -> String {
+    render_with_options(report, findings, format, human_bytes, sort_by, false)
+}
+
+/// Renders a report with optional human-readable byte units, sorting, and a `total` row.
+/// JSON output always retains scenario order and raw numeric values without a synthetic total row.
 pub fn render_with_options(
     report: &Report,
     findings: &[Finding],
     format: Format,
     human_bytes: bool,
+    sort_by: Option<Metric>,
     totals: bool,
 ) -> String {
     let mut out = match format {
         Format::Json => {
             return serde_json::to_string_pretty(report).expect("reports always serialize")
         }
-        Format::Table => table(report, human_bytes, totals),
-        Format::Markdown => markdown(report, human_bytes, totals),
+        Format::Table => table(report, human_bytes, sort_by, totals),
+        Format::Markdown => markdown(report, human_bytes, sort_by, totals),
     };
     push_findings(&mut out, findings, format);
     out
@@ -390,7 +419,12 @@ fn change(metric: Metric, old: i64, new: i64, human_bytes: bool) -> String {
 
 /// One row per call in `current`, then one per call that only `baseline`
 /// has, and a summary of what changed.
-fn diff_rows(baseline: &Report, current: &Report, human_bytes: bool) -> (Vec<Vec<String>>, String) {
+fn diff_rows(
+    baseline: &Report,
+    current: &Report,
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+) -> (Vec<Vec<String>>, String) {
     let blank = || std::iter::repeat_n("-".to_string(), COLUMNS.len());
     let values = |m| {
         COLUMNS
@@ -399,7 +433,7 @@ fn diff_rows(baseline: &Report, current: &Report, human_bytes: bool) -> (Vec<Vec
     };
     let (mut changed, mut unchanged, mut added, mut removed) = (0, 0, 0, 0);
     let mut rows = Vec::new();
-    for m in &current.measurements {
+    for m in ordered_measurements(current, sort_by) {
         let mut row = Vec::new();
         match (baseline.get(&m.name), &m.outcome) {
             // The error is listed under the table.
@@ -469,7 +503,20 @@ pub fn render_diff_with_human_bytes(
     format: Format,
     human_bytes: bool,
 ) -> String {
-    let (rows, summary) = diff_rows(baseline, current, human_bytes);
+    render_diff_sorted(baseline, current, findings, format, human_bytes, None)
+}
+
+/// Renders a diff between `baseline` and `current`, optionally sorting table
+/// and Markdown rows by `sort_by` (largest first). JSON keeps scenario order.
+pub fn render_diff_sorted(
+    baseline: &Report,
+    current: &Report,
+    findings: &[Finding],
+    format: Format,
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+) -> String {
+    let (rows, summary) = diff_rows(baseline, current, human_bytes, sort_by);
     let mut lines = match format {
         Format::Json => return render_with_human_bytes(current, findings, format, human_bytes),
         Format::Table => aligned(&headers(), &rows),
@@ -712,7 +759,7 @@ mod tests {
             "{default_table}"
         );
 
-        let with_totals = render_with_options(&r, &[], Format::Table, false, true);
+        let with_totals = render_with_options(&r, &[], Format::Table, false, None, true);
         let total_line = with_totals
             .lines()
             .find(|l| l.starts_with("total"))
@@ -720,7 +767,7 @@ mod tests {
         assert!(total_line.contains("3,000"), "{total_line}");
         assert!(total_line.contains("350"), "{total_line}");
 
-        let md = render_with_options(&r, &[], Format::Markdown, false, true);
+        let md = render_with_options(&r, &[], Format::Markdown, false, None, true);
         assert!(md.contains("| total | 3,000 |"), "{md}");
         assert!(md.contains("| 350 |"), "{md}");
     }
@@ -732,7 +779,7 @@ mod tests {
             message: "trap".into(),
         };
         let r = report(vec![measurement("deposit", 1_500, 200), failed]);
-        let table_out = render_with_options(&r, &[], Format::Table, false, true);
+        let table_out = render_with_options(&r, &[], Format::Table, false, None, true);
         let total_line = table_out
             .lines()
             .find(|l| l.starts_with("total"))
@@ -744,7 +791,7 @@ mod tests {
             "{table_out}"
         );
 
-        let md_out = render_with_options(&r, &[], Format::Markdown, false, true);
+        let md_out = render_with_options(&r, &[], Format::Markdown, false, None, true);
         assert!(md_out.contains("Total excludes 1 failed call."), "{md_out}");
     }
 
@@ -755,11 +802,60 @@ mod tests {
             measurement("b", 1, 1),
         ]);
         let expected = thousands_i128(i128::from(i64::MAX) + 1);
-        let out = render_with_options(&r, &[], Format::Table, false, true);
+        let out = render_with_options(&r, &[], Format::Table, false, None, true);
         let total_line = out
             .lines()
             .find(|l| l.starts_with("total"))
             .expect("total row");
         assert!(total_line.contains(&expected), "{total_line}");
+    }
+
+    #[test]
+    fn sort_orders_table_and_markdown_rows_largest_first() {
+        let r = report(vec![
+            measurement("small", 100, 10),
+            measurement("large", 9_000, 900),
+            measurement("mid", 2_000, 200),
+        ]);
+        let table_out = render_sorted(&r, &[], Format::Table, false, Some(Metric::Instructions));
+        let large_pos = table_out.find("large").unwrap();
+        let mid_pos = table_out.find("mid").unwrap();
+        let small_pos = table_out.find("small").unwrap();
+        assert!(large_pos < mid_pos && mid_pos < small_pos, "{table_out}");
+
+        let md_out = render_sorted(&r, &[], Format::Markdown, false, Some(Metric::Fee));
+        let md_large = md_out.find("| large |").unwrap();
+        let md_mid = md_out.find("| mid |").unwrap();
+        let md_small = md_out.find("| small |").unwrap();
+        assert!(md_large < md_mid && md_mid < md_small, "{md_out}");
+    }
+
+    #[test]
+    fn sort_keeps_json_in_scenario_order() {
+        let r = report(vec![
+            measurement("first", 100, 10),
+            measurement("second", 9_000, 900),
+        ]);
+        let json_out = render_sorted(&r, &[], Format::Json, false, Some(Metric::Instructions));
+        let parsed = Report::from_json(&json_out).unwrap();
+        assert_eq!(parsed.measurements[0].name, "first");
+        assert_eq!(parsed.measurements[1].name, "second");
+    }
+
+    #[test]
+    fn sort_orders_diff_rows_largest_first() {
+        let base = report(vec![
+            measurement("cheap", 100, 10),
+            measurement("expensive", 5_000, 500),
+        ]);
+        let curr = report(vec![
+            measurement("cheap", 200, 20),
+            measurement("expensive", 8_000, 800),
+        ]);
+        let out = render_diff_sorted(&base, &curr, &[], Format::Table, false, Some(Metric::Fee));
+        assert!(
+            out.find("expensive").unwrap() < out.find("cheap").unwrap(),
+            "{out}"
+        );
     }
 }
