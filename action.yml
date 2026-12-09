@@ -56,7 +56,20 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Compute sorometer cache key
+      id: cache-key
+      shell: bash
+      run: |
+        ref=$(git -C "$GITHUB_ACTION_PATH" rev-parse HEAD 2>/dev/null || echo "unknown")
+        echo "key=sorometer-${RUNNER_OS}-${RUNNER_ARCH}-${ref}" >> "$GITHUB_OUTPUT"
+    - name: Restore cached sorometer binary
+      id: cache-sorometer
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/sorometer/bin
+        key: ${{ steps.cache-key.outputs.key }}
     - name: Install sorometer
+      if: steps.cache-sorometer.outputs.cache-hit != 'true'
       shell: bash
       run: cargo install --locked --path "$GITHUB_ACTION_PATH/crates/sorometer-cli" --root "$RUNNER_TEMP/sorometer"
     - name: Download baseline report from branch

@@ -25,6 +25,7 @@
 | `calls.repeat` | integer, at least 1 | `1` | Run this many times and measure the last run |
 | `calls.advance_seconds` | integer | `0` | Move the clock forward before each run (and the sequence by one ledger per five seconds) |
 | `calls.expect` | `"ok"` or `"error"` | `"ok"` | With `"error"`, the call must fail and its failure path is measured |
+| `calls.expect_error` | text | | Implies `expect = "error"` and passes only if the failure message contains this text (for example `"Error(Contract, #3)"`). Cannot be combined with `expect = "ok"` |
 
 Names are shared between accounts, tokens and contracts, so each must be unique. Calls run in order on one ledger: later calls see what earlier calls wrote. Authorization is mocked, so every `require_auth` passes.
 
@@ -81,6 +82,7 @@ Caps can be plain integers or strings with units:
 |---|---|---|
 | `--format` | `table` | `table`, `markdown` or `json` |
 | `--human` | off | Use binary units (`KiB`, `MiB`, and so on) for byte metrics in table and Markdown output. JSON remains raw |
+| `--sort <metric>` | scenario order | Order table and Markdown rows by a metric, largest first (for example `--sort fee`). JSON keeps scenario order |
 
 ## Checks
 
