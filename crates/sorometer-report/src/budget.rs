@@ -212,6 +212,48 @@ impl Budget {
         }
         Ok(Budget { calls })
     }
+
+    /// Builds a budget from a report by setting every metric of every
+    /// successful call to its measured value plus `headroom_pct` percent
+    /// (rounded up).
+    pub fn from_report(report: &Report, headroom_pct: u32) -> Budget {
+        let mut calls = BTreeMap::new();
+        for m in &report.measurements {
+            if m.outcome != Outcome::Ok {
+                continue;
+            }
+            let mut caps = BTreeMap::new();
+            for metric in METRICS {
+                let value = i128::from(metric.value(m).max(0));
+                let scaled = value
+                    .saturating_mul(100 + i128::from(headroom_pct))
+                    .saturating_add(99)
+                    / 100;
+                let cap = i64::try_from(scaled).unwrap_or(i64::MAX);
+                caps.insert(metric.name().to_string(), cap);
+            }
+            calls.insert(m.name.clone(), caps);
+        }
+        Budget { calls }
+    }
+
+    /// Serializes this budget as TOML suitable for `Budget::parse`.
+    pub fn to_toml(&self) -> String {
+        let mut out = String::new();
+        for (i, (call, caps)) in self.calls.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            let quoted = serde_json::to_string(call).expect("strings always serialize");
+            out.push_str(&format!("[calls.{quoted}]\n"));
+            for metric in METRICS {
+                if let Some(cap) = caps.get(metric.name()) {
+                    out.push_str(&format!("{} = {cap}\n", metric.name()));
+                }
+            }
+        }
+        out
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -698,5 +740,44 @@ mod tests {
         assert_eq!(f[0].kind, FindingKind::Warning);
         assert!(f[0].message.starts_with("`a` fee is 1000"), "{f:?}");
         assert!(f[0].message.contains("10000"), "{f:?}");
+    }
+
+    #[test]
+    fn budget_from_report_passes_source_and_fails_past_headroom() {
+        let r = report(vec![
+            measurement("transfer", 100_000, 10_000),
+            measurement("balance", 20_000, 500),
+        ]);
+        let generated = Budget::from_report(&r, 10);
+        let toml = generated.to_toml();
+        let parsed = Budget::parse(&toml).unwrap();
+
+        let ok = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&parsed),
+                ..Default::default()
+            },
+        );
+        assert!(ok.is_empty(), "{ok:?}");
+
+        // Growing past the 10% headroom fails the generated budget.
+        let grown = report(vec![
+            measurement("transfer", 110_001, 10_000),
+            measurement("balance", 20_000, 500),
+        ]);
+        let fail = check(
+            &grown,
+            &CheckOptions {
+                budget: Some(&parsed),
+                ..Default::default()
+            },
+        );
+        assert_eq!(fail.len(), 1, "{fail:?}");
+        assert_eq!(fail[0].kind, FindingKind::Failure);
+        assert!(
+            fail[0].message.contains("`transfer` instructions"),
+            "{fail:?}"
+        );
     }
 }

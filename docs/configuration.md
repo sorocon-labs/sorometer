@@ -44,7 +44,7 @@ Names are shared between accounts, tokens and contracts, so each must be unique.
 
 ## Budget file
 
-Per-call caps, checked with `--budget`:
+Per-call caps, checked with `--budget`. Generate a starting budget from a saved JSON report with `sorometer budget --from report.json --headroom 10`:
 
 ```toml
 [calls."*"]

@@ -284,3 +284,52 @@ fn warn_at_outside_1_to_100_exits_2() {
         .unwrap();
     assert!(ok.success());
 }
+
+#[test]
+fn budget_command_generates_passing_budget_from_report() {
+    let dir = scratch("budget_from_report");
+    let config = dir.join("sorometer.toml");
+    let report = dir.join("report.json");
+    let budget = dir.join("budget.toml");
+    fs::write(&config, TRANSFER).unwrap();
+
+    let run_out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["-o"])
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(run_out.status.success());
+
+    let gen_out = bin()
+        .args(["budget", "--from"])
+        .arg(&report)
+        .args(["--headroom", "10", "-o"])
+        .arg(&budget)
+        .output()
+        .unwrap();
+    assert!(
+        gen_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&gen_out.stderr)
+    );
+    let toml = fs::read_to_string(&budget).unwrap();
+    assert!(toml.contains("[calls.\"transfer\"]"), "{toml}");
+    assert!(toml.contains("instructions = "), "{toml}");
+
+    // The generated budget passes for the same scenario.
+    let check_out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--budget"])
+        .arg(&budget)
+        .output()
+        .unwrap();
+    assert!(
+        check_out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&check_out.stdout),
+        String::from_utf8_lossy(&check_out.stderr)
+    );
+}

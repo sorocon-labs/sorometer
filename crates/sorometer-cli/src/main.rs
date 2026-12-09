@@ -90,6 +90,18 @@ enum Command {
         #[command(flatten)]
         check: CheckArgs,
     },
+    /// Generate a budget TOML file from a JSON report with optional headroom.
+    Budget {
+        /// JSON report written by `sorometer run -o`.
+        #[arg(long)]
+        from: PathBuf,
+        /// Extra headroom added to each measured metric, in percent.
+        #[arg(long, default_value_t = 10)]
+        headroom: u32,
+        /// Write the budget to this file instead of stdout.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
     /// Write a starter sorometer.toml.
     Init {
         #[arg(default_value = "sorometer.toml")]
@@ -239,6 +251,21 @@ fn run(cli: Cli) -> Result<bool, String> {
                 format,
                 check.quiet,
             ))
+        }
+        Command::Budget {
+            from,
+            headroom,
+            output,
+        } => {
+            let report = read_report(&from)?;
+            let toml = Budget::from_report(&report, headroom).to_toml();
+            if let Some(path) = &output {
+                fs::write(path, &toml)
+                    .map_err(|e| format!("can't write {}: {e}", path.display()))?;
+            } else {
+                print!("{toml}");
+            }
+            Ok(true)
         }
         Command::Init { path, force } => {
             if path.exists() && !force {
