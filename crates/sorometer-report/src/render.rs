@@ -20,7 +20,8 @@ impl Format {
     }
 }
 
-const COLUMNS: [Metric; 6] = [
+/// Default columns shown in table and Markdown reports.
+pub const DEFAULT_COLUMNS: [Metric; 6] = [
     Metric::Instructions,
     Metric::MemBytes,
     Metric::LedgerEntries,
@@ -28,6 +29,29 @@ const COLUMNS: [Metric; 6] = [
     Metric::EventsBytes,
     Metric::Fee,
 ];
+
+/// Parses a comma-separated list of metric names for `--columns`.
+/// Rejects empty lists and unknown metric names with the list of valid names.
+pub fn parse_columns(spec: &str) -> Result<Vec<Metric>, String> {
+    let valid = || METRICS.map(Metric::name).join(", ");
+    let mut out = Vec::new();
+    for raw in spec.split(',') {
+        let name = raw.trim();
+        if name.is_empty() {
+            return Err(format!(
+                "empty column name in `{spec}` (valid: {})",
+                valid()
+            ));
+        }
+        let metric = Metric::from_name(name)
+            .ok_or_else(|| format!("unknown metric `{name}` (valid: {})", valid()))?;
+        out.push(metric);
+    }
+    if out.is_empty() {
+        return Err(format!("no columns specified (valid: {})", valid()));
+    }
+    Ok(out)
+}
 
 fn header(metric: Metric) -> &'static str {
     match metric {
@@ -116,7 +140,12 @@ fn ordered_measurements(
     items
 }
 
-fn rows(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> Vec<Vec<String>> {
+fn rows(
+    report: &Report,
+    columns: &[Metric],
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+) -> Vec<Vec<String>> {
     ordered_measurements(report, sort_by)
         .into_iter()
         .map(|m| {
@@ -124,7 +153,7 @@ fn rows(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> Vec<Vec<
             match &m.outcome {
                 Outcome::Ok => {
                     row.extend(
-                        COLUMNS
+                        columns
                             .iter()
                             .map(|&c| cell(report, c, c.value(m), human_bytes)),
                     );
@@ -132,7 +161,7 @@ fn rows(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> Vec<Vec<
                 // The message goes under the table, so a long error does not
                 // widen every column.
                 Outcome::Error { .. } => {
-                    row.extend(std::iter::repeat_n("-".to_string(), COLUMNS.len()));
+                    row.extend(std::iter::repeat_n("-".to_string(), columns.len()));
                 }
             }
             row
@@ -151,9 +180,9 @@ fn errors(report: &Report) -> Vec<String> {
         .collect()
 }
 
-fn headers() -> Vec<String> {
+fn headers(columns: &[Metric]) -> Vec<String> {
     let mut h = vec!["Call".to_string()];
-    h.extend(COLUMNS.iter().map(|&c| header(c).to_string()));
+    h.extend(columns.iter().map(|&c| header(c).to_string()));
     h
 }
 
@@ -200,8 +229,16 @@ fn markdown_table(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
     out
 }
 
-fn table(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> String {
-    let mut out = aligned(&headers(), &rows(report, human_bytes, sort_by));
+fn table(
+    report: &Report,
+    columns: &[Metric],
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+) -> String {
+    let mut out = aligned(
+        &headers(columns),
+        &rows(report, columns, human_bytes, sort_by),
+    );
     out.extend(errors(report));
     out.push(String::new());
     out.push(format!(
@@ -216,8 +253,16 @@ fn markdown_cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
 }
 
-fn markdown(report: &Report, human_bytes: bool, sort_by: Option<Metric>) -> String {
-    let mut out = markdown_table(&headers(), &rows(report, human_bytes, sort_by));
+fn markdown(
+    report: &Report,
+    columns: &[Metric],
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+) -> String {
+    let mut out = markdown_table(
+        &headers(columns),
+        &rows(report, columns, human_bytes, sort_by),
+    );
     let failed = errors(report);
     if !failed.is_empty() {
         out.push(String::new());
@@ -282,12 +327,32 @@ pub fn render_sorted(
     human_bytes: bool,
     sort_by: Option<Metric>,
 ) -> String {
+    render_with_columns(
+        report,
+        findings,
+        format,
+        &DEFAULT_COLUMNS,
+        human_bytes,
+        sort_by,
+    )
+}
+
+/// Renders a report with an explicit list of metric columns. JSON output
+/// always keeps the full report structure and scenario order.
+pub fn render_with_columns(
+    report: &Report,
+    findings: &[Finding],
+    format: Format,
+    columns: &[Metric],
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+) -> String {
     let mut out = match format {
         Format::Json => {
             return serde_json::to_string_pretty(report).expect("reports always serialize")
         }
-        Format::Table => table(report, human_bytes, sort_by),
-        Format::Markdown => markdown(report, human_bytes, sort_by),
+        Format::Table => table(report, columns, human_bytes, sort_by),
+        Format::Markdown => markdown(report, columns, human_bytes, sort_by),
     };
     push_findings(&mut out, findings, format);
     out
@@ -322,12 +387,13 @@ fn change(metric: Metric, old: i64, new: i64, human_bytes: bool) -> String {
 fn diff_rows(
     baseline: &Report,
     current: &Report,
+    columns: &[Metric],
     human_bytes: bool,
     sort_by: Option<Metric>,
 ) -> (Vec<Vec<String>>, String) {
-    let blank = || std::iter::repeat_n("-".to_string(), COLUMNS.len());
+    let blank = || std::iter::repeat_n("-".to_string(), columns.len());
     let values = |m| {
-        COLUMNS
+        columns
             .iter()
             .map(move |&c| value(c, c.value(m), human_bytes))
     };
@@ -350,7 +416,7 @@ fn diff_rows(
                 }
                 row.push(m.name.clone());
                 row.extend(
-                    COLUMNS
+                    columns
                         .iter()
                         .map(|&c| change(c, c.value(before), c.value(m), human_bytes)),
                 );
@@ -416,11 +482,33 @@ pub fn render_diff_sorted(
     human_bytes: bool,
     sort_by: Option<Metric>,
 ) -> String {
-    let (rows, summary) = diff_rows(baseline, current, human_bytes, sort_by);
+    render_diff_with_columns(
+        baseline,
+        current,
+        findings,
+        format,
+        &DEFAULT_COLUMNS,
+        human_bytes,
+        sort_by,
+    )
+}
+
+/// Renders a diff between `baseline` and `current` using an explicit list of
+/// metric columns. JSON keeps the full current report.
+pub fn render_diff_with_columns(
+    baseline: &Report,
+    current: &Report,
+    findings: &[Finding],
+    format: Format,
+    columns: &[Metric],
+    human_bytes: bool,
+    sort_by: Option<Metric>,
+) -> String {
+    let (rows, summary) = diff_rows(baseline, current, columns, human_bytes, sort_by);
     let mut lines = match format {
         Format::Json => return render_with_human_bytes(current, findings, format, human_bytes),
-        Format::Table => aligned(&headers(), &rows),
-        Format::Markdown => markdown_table(&headers(), &rows),
+        Format::Table => aligned(&headers(columns), &rows),
+        Format::Markdown => markdown_table(&headers(columns), &rows),
     };
     let failed = errors(current);
     if !failed.is_empty() && format == Format::Markdown {
@@ -694,5 +782,74 @@ mod tests {
             out.find("expensive").unwrap() < out.find("cheap").unwrap(),
             "{out}"
         );
+    }
+
+    #[test]
+    fn parse_columns_accepts_any_valid_metrics_and_rejects_unknown() {
+        let cols = parse_columns("instructions,read_bytes,read_entries,fee").unwrap();
+        assert_eq!(
+            cols,
+            vec![
+                Metric::Instructions,
+                Metric::ReadBytes,
+                Metric::ReadEntries,
+                Metric::Fee
+            ]
+        );
+
+        let err = parse_columns("instructions,gas").unwrap_err();
+        assert!(err.contains("unknown metric `gas`"), "{err}");
+        assert!(err.contains("read_bytes"), "{err}");
+        assert!(err.contains("fee"), "{err}");
+
+        assert!(parse_columns("").is_err());
+        assert!(parse_columns("instructions,").is_err());
+    }
+
+    #[test]
+    fn render_with_columns_shows_requested_metrics() {
+        let mut m = measurement("fetch", 200_000, 420);
+        m.resources.disk_read_bytes = 4_096;
+        m.resources.disk_read_entries = 3;
+        let r = report(vec![m]);
+        let cols = [
+            Metric::Instructions,
+            Metric::ReadBytes,
+            Metric::ReadEntries,
+            Metric::Fee,
+        ];
+
+        let md = render_with_columns(&r, &[], Format::Markdown, &cols, false, None);
+        assert!(
+            md.contains("| Call | CPU instructions | Read bytes | Disk reads | Fee (stroops) |"),
+            "{md}"
+        );
+        assert!(!md.contains("Memory"), "{md}");
+        assert!(md.contains("4,096"), "{md}");
+
+        let tbl = render_with_columns(&r, &[], Format::Table, &cols, true, None);
+        assert!(tbl.contains("Read bytes"), "{tbl}");
+        assert!(tbl.contains("4.00 KiB"), "{tbl}");
+        assert!(!tbl.contains("Event bytes"), "{tbl}");
+    }
+
+    #[test]
+    fn render_diff_with_columns_shows_requested_metrics() {
+        let mut b = measurement("a", 1_000, 10);
+        b.resources.disk_read_bytes = 100;
+        let mut c = measurement("a", 1_000, 20);
+        c.resources.disk_read_bytes = 200;
+        let md = render_diff_with_columns(
+            &report(vec![b]),
+            &report(vec![c]),
+            &[],
+            Format::Markdown,
+            &[Metric::ReadBytes, Metric::Fee],
+            false,
+            None,
+        );
+        assert!(md.contains("| Call | Read bytes | Fee (stroops) |"), "{md}");
+        assert!(md.contains("100 -> 200 (+100.0%)"), "{md}");
+        assert!(!md.contains("CPU instructions"), "{md}");
     }
 }

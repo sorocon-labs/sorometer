@@ -6,8 +6,8 @@ use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
-    check, render_diff_sorted, render_findings, render_sorted, Budget, CheckOptions, Finding,
-    FindingKind, Format, Metric, Report, METRICS,
+    check, parse_columns, render_diff_with_columns, render_findings, render_with_columns, Budget,
+    CheckOptions, Finding, FindingKind, Format, Metric, Report, DEFAULT_COLUMNS, METRICS,
 };
 
 mod color;
@@ -55,6 +55,9 @@ struct CheckArgs {
     /// code is unchanged. Ignored with `--format json`.
     #[arg(short, long)]
     quiet: bool,
+    /// Comma-separated list of metric columns to show in table and Markdown output.
+    #[arg(long)]
+    columns: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -123,6 +126,13 @@ fn format_of(name: &str) -> Result<Format, String> {
         .ok_or_else(|| format!("unknown format `{name}` (table, markdown or json)"))
 }
 
+fn columns_of(spec: Option<&str>) -> Result<Vec<Metric>, String> {
+    match spec {
+        None => Ok(DEFAULT_COLUMNS.to_vec()),
+        Some(s) => parse_columns(s),
+    }
+}
+
 fn sort_of(name: Option<&str>) -> Result<Option<Metric>, String> {
     match name {
         None => Ok(None),
@@ -159,13 +169,14 @@ fn report_and_check(
     report: &Report,
     options: &CheckOptions,
     format: Format,
+    columns: &[Metric],
     quiet: bool,
     human_bytes: bool,
     sort_by: Option<Metric>,
 ) -> bool {
     let findings = check(report, options);
     print_result(
-        || render_sorted(report, &findings, format, human_bytes, sort_by),
+        || render_with_columns(report, &findings, format, columns, human_bytes, sort_by),
         &findings,
         format,
         quiet,
@@ -184,6 +195,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             check,
         } => {
             let format = format_of(&check.format)?;
+            let columns = columns_of(check.columns.as_deref())?;
             let sort_by = sort_of(check.sort.as_deref())?;
             let scenario = Scenario::load(&config).map_err(|e| e.to_string())?;
             let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
@@ -212,6 +224,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 &report,
                 &options,
                 format,
+                &columns,
                 check.quiet,
                 check.human,
                 sort_by,
@@ -223,6 +236,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             check,
         } => {
             let format = format_of(&check.format)?;
+            let columns = columns_of(check.columns.as_deref())?;
             let sort_by = sort_of(check.sort.as_deref())?;
             let baseline = read_report(&baseline)?;
             let current = read_report(&current)?;
@@ -234,7 +248,17 @@ fn run(cli: Cli) -> Result<bool, String> {
             };
             let findings = sorometer_report::check(&current, &options);
             Ok(print_result(
-                || render_diff_sorted(&baseline, &current, &findings, format, check.human, sort_by),
+                || {
+                    render_diff_with_columns(
+                        &baseline,
+                        &current,
+                        &findings,
+                        format,
+                        &columns,
+                        check.human,
+                        sort_by,
+                    )
+                },
                 &findings,
                 format,
                 check.quiet,

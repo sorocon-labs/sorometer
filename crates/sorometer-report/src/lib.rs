@@ -13,6 +13,7 @@ pub use model::{
     Fee, Limits, Measurement, Metric, Outcome, Report, ReportError, Resources, METRICS,
 };
 pub use render::{
-    render, render_diff, render_diff_sorted, render_diff_with_human_bytes, render_findings,
-    render_sorted, render_with_human_bytes, Format,
+    parse_columns, render, render_diff, render_diff_sorted, render_diff_with_columns,
+    render_diff_with_human_bytes, render_findings, render_sorted, render_with_columns,
+    render_with_human_bytes, Format, DEFAULT_COLUMNS,
 };
