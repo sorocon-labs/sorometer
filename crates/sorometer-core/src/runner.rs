@@ -60,6 +60,15 @@ pub fn mainnet_limits() -> Limits {
     }
 }
 
+fn truncate_returned(val: &Val) -> String {
+    let rendered = format!("{val:?}");
+    if rendered.chars().count() <= 200 {
+        rendered
+    } else {
+        rendered.chars().take(200).collect()
+    }
+}
+
 fn panic_message(e: Box<dyn std::any::Any + Send>) -> String {
     e.downcast_ref::<String>()
         .cloned()
@@ -148,6 +157,7 @@ fn measure(
     let call_args = args(env, &call.args, names)?;
 
     let mut failure = None;
+    let mut returned = None;
     for _ in 0..call.repeat {
         if call.advance_seconds > 0 {
             let ledger = env.ledger().get();
@@ -171,12 +181,28 @@ fn measure(
                 call_args.clone(),
             )
         }));
-        failure = match result {
-            Ok(Ok(_)) => None,
-            Ok(Err(Ok(e))) => Some(format!("{e:?}")),
-            Ok(Err(Err(e))) => Some(format!("{e:?}")),
-            Err(e) => Some(panic_message(e)),
-        };
+        match result {
+            Ok(Ok(Ok(val))) => {
+                failure = None;
+                returned = Some(truncate_returned(&val));
+            }
+            Ok(Ok(Err(e))) => {
+                failure = None;
+                returned = Some(format!("{e:?}"));
+            }
+            Ok(Err(Ok(e))) => {
+                failure = Some(format!("{e:?}"));
+                returned = None;
+            }
+            Ok(Err(Err(e))) => {
+                failure = Some(format!("{e:?}"));
+                returned = None;
+            }
+            Err(e) => {
+                failure = Some(panic_message(e));
+                returned = None;
+            }
+        }
     }
     let outcome = match (call.expect, failure) {
         (Expect::Ok, None) | (Expect::Error, Some(_)) => Outcome::Ok,
@@ -200,6 +226,7 @@ fn measure(
                     outcome,
                     resources: Resources::default(),
                     fee: Fee::default(),
+                    returned: None,
                 })
             }
         };
@@ -231,6 +258,7 @@ fn measure(
             persistent_entry_rent: fee.persistent_entry_rent,
             temporary_entry_rent: fee.temporary_entry_rent,
         },
+        returned,
     })
 }
 
@@ -404,5 +432,35 @@ function = "boo"
             err.contains("can't read WASM for contract `ghost`"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn report_includes_return_value_for_successful_calls() {
+        let scenario = Scenario::parse(
+            r#"
+accounts = ["alice", "bob"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+mint = { alice = 1_000 }
+
+[[calls]]
+name = "balance"
+contract = "usdc"
+function = "balance"
+args = ["@alice"]
+"#,
+        )
+        .unwrap();
+        let report = run(&scenario).unwrap();
+        assert_eq!(report.version, Report::VERSION);
+        let m = report.get("balance").unwrap();
+        assert_eq!(m.outcome, Outcome::Ok);
+        let ret = m
+            .returned
+            .as_deref()
+            .expect("returned value should be captured");
+        assert!(!ret.is_empty() && ret.chars().count() <= 200, "{ret}");
     }
 }

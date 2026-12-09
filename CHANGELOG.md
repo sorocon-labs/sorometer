@@ -5,6 +5,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
+- Report format version 2: `Measurement.returned` records a debug rendering (truncated to 200 characters) of each successful call's return value in JSON output. Version 1 reports without `returned` remain compatible.
 - `sorometer run` and `sorometer compare` accept `--sort <metric>` to order table and Markdown rows largest-first (JSON keeps scenario order). Library users get `render_sorted` and `render_diff_sorted`.
 - Budget files support `[calls."*"]` caps for calls without a named budget table.
 - `sorometer compare` shows each call against the baseline: the before and after value of every column with the change in tenths of a percent, calls that are new or removed, and a summary line. Improvements show as well as regressions. Library users get `render_diff`.

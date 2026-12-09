@@ -66,6 +66,9 @@ pub struct Measurement {
     pub outcome: Outcome,
     pub resources: Resources,
     pub fee: Fee,
+    /// Debug rendering of the return value (truncated to 200 characters) for successful calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,7 +92,7 @@ pub enum ReportError {
 }
 
 impl Report {
-    pub const VERSION: u32 = 1;
+    pub const VERSION: u32 = 2;
 
     /// Parses a report written by `sorometer run -o`. Formats newer than
     /// [`Report::VERSION`] are refused: they may parse with fields ignored
@@ -238,6 +241,7 @@ pub(crate) mod fixtures {
                 total: fee,
                 ..Fee::default()
             },
+            returned: None,
         }
     }
 
@@ -305,5 +309,32 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("is not a sorometer report"), "{err}");
+    }
+
+    #[test]
+    fn loads_v1_report_without_returned_field() {
+        let mut r = Report {
+            version: 1,
+            limits: fixtures::limits(),
+            measurements: vec![fixtures::measurement("inc", 100, 10)],
+        };
+        let mut v: serde_json::Value = serde_json::to_value(&r).unwrap();
+        v["measurements"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("returned");
+        let parsed = Report::from_json(&v.to_string()).unwrap();
+        assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.measurements[0].returned, None);
+
+        r.version = Report::VERSION;
+        r.measurements[0].returned = Some("I128(250)".into());
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(json.contains("\"returned\":\"I128(250)\""), "{json}");
+        let parsed_v2 = Report::from_json(&json).unwrap();
+        assert_eq!(
+            parsed_v2.measurements[0].returned.as_deref(),
+            Some("I128(250)")
+        );
     }
 }
