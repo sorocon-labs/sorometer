@@ -54,8 +54,11 @@ runs:
       id: cache-key
       shell: bash
       run: |
-        ref=$(git -C "$GITHUB_ACTION_PATH" rev-parse HEAD 2>/dev/null || echo "unknown")
-        echo "key=sorometer-${RUNNER_OS}-${RUNNER_ARCH}-${ref}" >> "$GITHUB_OUTPUT"
+        # Hash the sources, not a commit: an action downloaded by `uses:` has no .git directory.
+        if command -v sha256sum >/dev/null; then sum() { sha256sum; }; else sum() { shasum -a 256; }; fi
+        cd "$GITHUB_ACTION_PATH"
+        hash=$(find Cargo.toml Cargo.lock crates -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; sum < "$f"; done | sum | cut -c1-16)
+        echo "key=sorometer-${RUNNER_OS}-${RUNNER_ARCH}-${hash}" >> "$GITHUB_OUTPUT"
     - name: Restore cached sorometer binary
       id: cache-sorometer
       uses: actions/cache@v4
@@ -77,10 +80,15 @@ runs:
         REPO: ${{ github.repository }}
       run: |
         set -euo pipefail
-        run_id=$(gh api "repos/${REPO}/actions/runs?branch=${BRANCH}&status=success&per_page=10" \
-          --jq '.workflow_runs[0].id // empty' 2>/dev/null || true)
+        # Only runs of this workflow carry the report; other workflows (labelers, scans) never do.
+        workflow_id=$(gh api "repos/${REPO}/actions/runs/${GITHUB_RUN_ID}" --jq .workflow_id 2>/dev/null || true)
+        run_id=
+        if [ -n "$workflow_id" ]; then
+          run_id=$(gh api "repos/${REPO}/actions/workflows/${workflow_id}/runs?branch=${BRANCH}&status=success&per_page=1" \
+            --jq '.workflow_runs[0].id // empty' 2>/dev/null || true)
+        fi
         if [ -z "$run_id" ]; then
-          echo "::notice title=sorometer::No successful workflow run found on branch '${BRANCH}'; skipping baseline comparison."
+          echo "::notice title=sorometer::No successful run of this workflow found on branch '${BRANCH}'; skipping baseline comparison."
           exit 0
         fi
         dest="$RUNNER_TEMP/sorometer-baseline"

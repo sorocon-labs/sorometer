@@ -699,4 +699,98 @@ mod tests {
         assert!(f[0].message.starts_with("`a` fee is 1000"), "{f:?}");
         assert!(f[0].message.contains("10000"), "{f:?}");
     }
+
+    #[test]
+    fn budget_parses_byte_units() {
+        let budget = Budget::parse(
+            r#"
+[calls.a]
+mem_bytes = "2 MiB"
+read_bytes = "64 KiB"
+write_bytes = "500 KB"
+events_bytes = "512 B"
+[calls.b]
+mem_bytes = "1 MB"
+read_bytes = "1.5 KiB"
+write_bytes = "4_096"
+"#,
+        )
+        .unwrap();
+        let a = &budget.calls["a"];
+        assert_eq!(a["mem_bytes"], 2 * 1_048_576);
+        assert_eq!(a["read_bytes"], 64 * 1_024);
+        assert_eq!(a["write_bytes"], 500_000);
+        assert_eq!(a["events_bytes"], 512);
+        let b = &budget.calls["b"];
+        assert_eq!(b["mem_bytes"], 1_000_000);
+        assert_eq!(b["read_bytes"], 1_536);
+        assert_eq!(b["write_bytes"], 4_096);
+    }
+
+    #[test]
+    fn budget_parses_fee_units_and_fractional_xlm() {
+        let budget = Budget::parse(
+            r#"
+[calls.a]
+fee = "500_000 stroops"
+[calls.b]
+fee = "0.5 XLM"
+[calls.c]
+fee = "1.25XLM"
+[calls.d]
+fee = "0.0000001 XLM"
+[calls.e]
+fee = 50_000
+"#,
+        )
+        .unwrap();
+        assert_eq!(budget.calls["a"]["fee"], 500_000);
+        assert_eq!(budget.calls["b"]["fee"], 5_000_000);
+        assert_eq!(budget.calls["c"]["fee"], 12_500_000);
+        assert_eq!(budget.calls["d"]["fee"], 1);
+        assert_eq!(budget.calls["e"]["fee"], 50_000);
+    }
+
+    #[test]
+    fn budget_parses_underscore_strings_for_other_metrics() {
+        let budget = Budget::parse(
+            r#"
+[calls.a]
+instructions = "2_000_000"
+read_entries = "1_000"
+write_entries = 10
+"#,
+        )
+        .unwrap();
+        assert_eq!(budget.calls["a"]["instructions"], 2_000_000);
+        assert_eq!(budget.calls["a"]["read_entries"], 1_000);
+        assert_eq!(budget.calls["a"]["write_entries"], 10);
+    }
+
+    #[test]
+    fn budget_rejects_mismatched_and_invalid_units() {
+        let err = Budget::parse("[calls.a]\nfee = \"4 KiB\"\n").unwrap_err();
+        assert!(err.to_string().contains("not valid for `fee`"), "{err}");
+
+        let err = Budget::parse("[calls.a]\nwrite_bytes = \"1 XLM\"\n").unwrap_err();
+        assert!(
+            err.to_string().contains("not valid for byte metric"),
+            "{err}"
+        );
+
+        let err = Budget::parse("[calls.a]\ninstructions = \"4 KiB\"\n").unwrap_err();
+        assert!(
+            err.to_string().contains("not valid for `instructions`"),
+            "{err}"
+        );
+
+        let err = Budget::parse("[calls.a]\nfee = \"0.00000001 XLM\"\n").unwrap_err();
+        assert!(
+            err.to_string().contains("whole number of base units"),
+            "{err}"
+        );
+
+        let err = Budget::parse("[calls.a]\ninstructions = \"1.5\"\n").unwrap_err();
+        assert!(err.to_string().contains("must be an integer"), "{err}");
+    }
 }
