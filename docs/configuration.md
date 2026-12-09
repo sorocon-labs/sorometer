@@ -103,5 +103,7 @@ The wildcard caps apply to calls without their own table. A named table fully re
 | `tolerance` | `5` | Allowed growth in percent |
 | `output` | `sorometer-report.json` | Where the JSON report is written |
 | `args` | none | Extra `sorometer run` flags |
+| `upload` | `true` | Upload the JSON report as a workflow artifact (runs even when a check fails) |
+| `artifact-name` | `sorometer-report` | Name of the uploaded report artifact |
 
 The action builds sorometer from its own checkout, runs the scenario and appends the Markdown report to the job summary.
