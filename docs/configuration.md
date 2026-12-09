@@ -25,6 +25,7 @@
 | `calls.repeat` | integer, at least 1 | `1` | Run this many times and measure the last run |
 | `calls.advance_seconds` | integer | `0` | Move the clock forward before each run (and the sequence by one ledger per five seconds) |
 | `calls.expect` | `"ok"` or `"error"` | `"ok"` | With `"error"`, the call must fail and its failure path is measured |
+| `calls.expect_error` | text | | Implies `expect = "error"` and passes only if the failure message contains this text (for example `"Error(Contract, #3)"`). Cannot be combined with `expect = "ok"` |
 
 Names are shared between accounts, tokens and contracts, so each must be unique. Calls run in order on one ledger: later calls see what earlier calls wrote. Authorization is mocked, so every `require_auth` passes.
 
@@ -105,3 +106,5 @@ The wildcard caps apply to calls without their own table. A named table fully re
 | `args` | none | Extra `sorometer run` flags |
 
 The action builds sorometer from its own checkout, runs the scenario and appends the Markdown report to the job summary.
+
+The composite action caches the compiled `sorometer` binary with `actions/cache@v4`, keyed on the runner OS, architecture, and action commit SHA, so subsequent runs on the same ref skip compilation.
