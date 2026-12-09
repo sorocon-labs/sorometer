@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use soroban_sdk::{Address, Bytes, Env, IntoVal, String as SorobanString, Symbol, Val, I256, U256};
+use soroban_sdk::{
+    Address, Bytes, BytesN, Env, IntoVal, String as SorobanString, Symbol, Val, I256, U256,
+};
 use thiserror::Error;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub enum Arg {
     Symbol(String),
     Str(String),
     Bytes(Vec<u8>),
+    /// Fixed-length byte array (`BytesN<N>`), where `N` is inferred from the hex length.
+    BytesN(Vec<u8>),
     /// A named account, token or contract from the scenario.
     Address(String),
     Void,
@@ -37,12 +41,14 @@ pub enum ArgError {
     InvalidValue { ty: &'static str, value: String },
     #[error("`{0}` is not a valid symbol: use at most 32 of a-z, A-Z, 0-9 and _")]
     InvalidSymbol(String),
+    #[error("unsupported bytesn length {0} (supported lengths: 1, 2, 4, 8, 16, 20, 32, 33, 48, 64, 65, 96, 128)")]
+    UnsupportedBytesNLength(usize),
     #[error("no account, token or contract named `{0}` in the scenario")]
     UnknownName(String),
 }
 
 const TYPES: &str =
-    "u32, i32, u64, i64, u128, i128, u256, i256, bool, symbol, string, bytes, address, void";
+    "u32, i32, u64, i64, u128, i128, u256, i256, bool, symbol, string, bytes, bytesn, address, void";
 
 fn number<T: std::str::FromStr>(ty: &'static str, value: &str) -> Result<T, ArgError> {
     value
@@ -139,10 +145,12 @@ pub fn is_symbol(s: &str) -> bool {
     s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn hex(value: &str) -> Result<Vec<u8>, ArgError> {
+const SUPPORTED_BYTESN_LENGTHS: &[usize] = &[1, 2, 4, 8, 16, 20, 32, 33, 48, 64, 65, 96, 128];
+
+fn hex(ty: &'static str, value: &str) -> Result<Vec<u8>, ArgError> {
     let digits = value.strip_prefix("0x").unwrap_or(value);
     let invalid = || ArgError::InvalidValue {
-        ty: "bytes",
+        ty,
         value: value.into(),
     };
     if !digits.len().is_multiple_of(2) {
@@ -152,6 +160,33 @@ fn hex(value: &str) -> Result<Vec<u8>, ArgError> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&digits[i..i + 2], 16).map_err(|_| invalid()))
         .collect()
+}
+
+fn bytesn(value: &str) -> Result<Vec<u8>, ArgError> {
+    let bytes = hex("bytesn", value)?;
+    if !SUPPORTED_BYTESN_LENGTHS.contains(&bytes.len()) {
+        return Err(ArgError::UnsupportedBytesNLength(bytes.len()));
+    }
+    Ok(bytes)
+}
+
+fn bytesn_to_val(env: &Env, bytes: &[u8]) -> Result<Val, ArgError> {
+    macro_rules! convert_len {
+        ($($n:literal),+ $(,)?) => {
+            match bytes.len() {
+                $(
+                    $n => {
+                        let arr: [u8; $n] = bytes
+                            .try_into()
+                            .map_err(|_| ArgError::UnsupportedBytesNLength(bytes.len()))?;
+                        Ok(BytesN::<$n>::from_array(env, &arr).into_val(env))
+                    }
+                )+
+                n => Err(ArgError::UnsupportedBytesNLength(n)),
+            }
+        };
+    }
+    convert_len!(1, 2, 4, 8, 16, 20, 32, 33, 48, 64, 65, 96, 128)
 }
 
 /// Parses one argument. `@name` is shorthand for `address:@name`.
@@ -187,7 +222,8 @@ pub fn parse_arg(text: &str) -> Result<Arg, ArgError> {
         "symbol" if is_symbol(value) => Arg::Symbol(value.into()),
         "symbol" => return Err(ArgError::InvalidSymbol(value.into())),
         "string" => Arg::Str(value.into()),
-        "bytes" => Arg::Bytes(hex(value)?),
+        "bytes" => Arg::Bytes(hex("bytes", value)?),
+        "bytesn" => Arg::BytesN(bytesn(value)?),
         "address" => Arg::Address(value.strip_prefix('@').unwrap_or(value).into()),
         other => return Err(ArgError::UnknownType(other.into())),
     })
@@ -217,6 +253,7 @@ impl Arg {
             Arg::Symbol(s) => Symbol::new(env, s).into_val(env),
             Arg::Str(s) => SorobanString::from_str(env, s).into_val(env),
             Arg::Bytes(b) => Bytes::from_slice(env, b).into_val(env),
+            Arg::BytesN(b) => bytesn_to_val(env, b)?,
             Arg::Address(name) => names
                 .get(name)
                 .ok_or_else(|| ArgError::UnknownName(name.clone()))?
@@ -370,5 +407,54 @@ mod tests {
             Arg::Address("bob".into()).to_val(&env, &names),
             Err(ArgError::UnknownName(name)) if name == "bob"
         ));
+    }
+
+    #[soroban_sdk::contract]
+    struct BytesNContract;
+
+    #[soroban_sdk::contractimpl]
+    impl BytesNContract {
+        pub fn first_byte(hash: BytesN<32>) -> u32 {
+            u32::from(hash.get(0).unwrap_or(0))
+        }
+    }
+
+    #[test]
+    fn parses_and_invokes_bytesn_32() {
+        let hex32 = format!("0xab{}", "00".repeat(31));
+        let parsed = parse_arg(&format!("bytesn:{hex32}")).unwrap();
+        assert_eq!(
+            parsed,
+            Arg::BytesN({
+                let mut v = vec![0u8; 32];
+                v[0] = 0xab;
+                v
+            })
+        );
+
+        assert_eq!(
+            parse_arg("bytesn:0x010203"),
+            Err(ArgError::UnsupportedBytesNLength(3))
+        );
+        assert!(matches!(
+            parse_arg("bytesn:0xzz"),
+            Err(ArgError::InvalidValue { ty: "bytesn", .. })
+        ));
+
+        let env = Env::new_with_config(EnvTestConfig {
+            capture_snapshot_at_drop: false,
+        });
+        let names = HashMap::new();
+        let val = parsed.to_val(&env, &names).unwrap();
+        let decoded = BytesN::<32>::try_from_val(&env, &val).unwrap();
+        assert_eq!(decoded.get(0), Some(0xab));
+
+        // End-to-end contract call taking BytesN<32>.
+        let contract_id = env.register(BytesNContract, ());
+        let mut invoke_args = soroban_sdk::Vec::new(&env);
+        invoke_args.push_back(val);
+        let res: Val =
+            env.invoke_contract(&contract_id, &Symbol::new(&env, "first_byte"), invoke_args);
+        assert_eq!(u32::try_from_val(&env, &res).unwrap(), 0xab);
     }
 }
