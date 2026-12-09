@@ -178,6 +178,10 @@ pub enum ScenarioError {
     ZeroRepeat(String),
     #[error("the scenario has no calls")]
     NoCalls,
+    #[error("ledger.sequence must be at least 1")]
+    ZeroLedgerSequence,
+    #[error("call `{0}`: advance_seconds overflows ledger.timestamp")]
+    TimestampOverflow(String),
 }
 
 // === Loading
@@ -215,6 +219,9 @@ impl Scenario {
     }
 
     fn validate(&self) -> Result<(), ScenarioError> {
+        if self.ledger.sequence == 0 {
+            return Err(ScenarioError::ZeroLedgerSequence);
+        }
         if self.calls.is_empty() {
             return Err(ScenarioError::NoCalls);
         }
@@ -277,6 +284,7 @@ impl Scenario {
             .chain(self.tokens.iter().map(|t| t.name.as_str()))
             .collect();
         let mut calls = HashSet::new();
+        let mut timestamp = self.ledger.timestamp;
         for call in &self.calls {
             if !calls.insert(call.name.as_str()) {
                 return Err(ScenarioError::DuplicateName(call.name.clone()));
@@ -292,6 +300,13 @@ impl Scenario {
             }
             if call.repeat == 0 {
                 return Err(ScenarioError::ZeroRepeat(call.name.clone()));
+            }
+            if call.advance_seconds > 0 {
+                timestamp = call
+                    .advance_seconds
+                    .checked_mul(u64::from(call.repeat))
+                    .and_then(|delta| timestamp.checked_add(delta))
+                    .ok_or_else(|| ScenarioError::TimestampOverflow(call.name.clone()))?;
             }
             check_args(format!("call `{}`", call.name), &call.args)?;
         }
@@ -470,5 +485,93 @@ function = "decimals"
             s.wasm_path(&s.contracts[0]),
             PathBuf::from("bench").join("counter.wasm")
         );
+    }
+
+    #[test]
+    fn rejects_zero_ledger_sequence() {
+        let input = format!("{GOOD}\n[ledger]\nsequence = 0\n");
+        assert!(matches!(
+            Scenario::parse(&input),
+            Err(ScenarioError::ZeroLedgerSequence)
+        ));
+    }
+
+    #[test]
+    fn rejects_timestamp_overflow_across_repeats_and_calls() {
+        // TOML integers are signed 64-bit, so use i64::MAX-sized steps to overflow u64.
+        let half_u64 = i64::MAX as u64;
+
+        let repeated = format!(
+            r#"
+accounts = ["alice"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "late"
+contract = "usdc"
+function = "decimals"
+advance_seconds = {half_u64}
+repeat = 3
+"#
+        );
+        assert!(matches!(
+            Scenario::parse(&repeated),
+            Err(ScenarioError::TimestampOverflow(ref name)) if name == "late"
+        ));
+
+        let multi = format!(
+            r#"
+accounts = ["alice"]
+
+[ledger]
+timestamp = 10
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "first"
+contract = "usdc"
+function = "decimals"
+advance_seconds = {half_u64}
+
+[[calls]]
+name = "second"
+contract = "usdc"
+function = "decimals"
+advance_seconds = {half_u64}
+"#
+        );
+        assert!(matches!(
+            Scenario::parse(&multi),
+            Err(ScenarioError::TimestampOverflow(ref name)) if name == "second"
+        ));
+
+        // Exact u64::MAX boundary (1 + 2 * i64::MAX == u64::MAX) is accepted.
+        let boundary = format!(
+            r#"
+accounts = ["alice"]
+
+[ledger]
+timestamp = 1
+sequence = 1
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+
+[[calls]]
+name = "exact"
+contract = "usdc"
+function = "decimals"
+advance_seconds = {half_u64}
+repeat = 2
+"#
+        );
+        assert!(Scenario::parse(&boundary).is_ok());
     }
 }

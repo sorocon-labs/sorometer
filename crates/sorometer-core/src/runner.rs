@@ -357,7 +357,7 @@ args = ["@bob", "@alice", "i128:1"]
     #[test]
     fn clock_overflow_is_an_error_not_a_panic() {
         let scenario = |advance: u64, repeat: u32| {
-            Scenario::parse(&format!(
+            let mut s = Scenario::parse(
                 r#"
 accounts = ["alice"]
 
@@ -369,11 +369,12 @@ admin = "alice"
 name = "late"
 contract = "usdc"
 function = "decimals"
-advance_seconds = {advance}
-repeat = {repeat}
-"#
-            ))
-            .unwrap()
+"#,
+            )
+            .unwrap();
+            s.calls[0].advance_seconds = advance;
+            s.calls[0].repeat = repeat;
+            s
         };
         for s in [scenario(u64::MAX, 1), scenario(u64::MAX / 2, 3)] {
             let err = run(&s).unwrap_err().to_string();
