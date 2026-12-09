@@ -42,6 +42,29 @@ Names are shared between accounts, tokens and contracts, so each must be unique.
 | `address:@name` or `@name` | `@alice` |
 | `void` | `void` |
 
+### Environment variables
+
+`${VAR}` and `${VAR:-default}` are expanded after the TOML is parsed in `contracts.wasm`, `contracts.constructor`, and `calls.args` (never in keys). An unset variable without a default fails validation and names the variable. Write `$${` for a literal `${`.
+
+For example, to point a CI job at a custom build directory without rewriting `sorometer.toml`:
+
+```toml
+[[contracts]]
+name = "counter"
+wasm = "${WASM_DIR:-target/wasm32v1-none/release}/counter.wasm"
+constructor = ["u32:${INIT_COUNT:-0}"]
+
+[[calls]]
+name = "increment"
+contract = "counter"
+function = "increment"
+args = ["u32:${STEP:-1}"]
+```
+
+```sh
+WASM_DIR=build/wasm STEP=5 sorometer run
+```
+
 ## Budget file
 
 Per-call caps, checked with `--budget`:
