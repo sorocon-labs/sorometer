@@ -111,6 +111,8 @@ Caps can be plain integers or strings with units:
 | `tolerance` | `5` | Allowed growth in percent |
 | `output` | `sorometer-report.json` | Where the JSON report is written |
 | `args` | none | Extra `sorometer run` flags |
+| `upload` | `true` | Upload the JSON report as a workflow artifact after the run, including when checks fail |
+| `artifact-name` | `sorometer-report` | Name of the workflow artifact uploaded when `upload` is `true` |
 
 The action builds sorometer from its own checkout, runs the scenario and appends the Markdown report to the job summary.
 
