@@ -65,7 +65,7 @@ runs:
     - name: Install sorometer
       if: steps.cache-sorometer.outputs.cache-hit != 'true'
       shell: bash
-      run: cargo install --locked --path "$GITHUB_ACTION_PATH/crates/sorometer-cli" --root "$RUNNER_TEMP/sorometer"
+      run: "$GITHUB_ACTION_PATH/scripts/install-sorometer.sh"
     - name: Download baseline report from branch
       id: baseline-download
       if: ${{ inputs.baseline == '' && inputs.baseline-from-branch != '' }}
