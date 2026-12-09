@@ -158,8 +158,18 @@ pub enum ScenarioError {
     },
     #[error("the name `{0}` is used twice; accounts, tokens, contracts and calls each need unique names")]
     DuplicateName(String),
-    #[error("{context} refers to `{name}`, which is not defined in the scenario")]
-    UnknownName { context: String, name: String },
+    #[error(
+        "{context} refers to `{name}`, which is not defined in the scenario{suggestion}",
+        suggestion = suggestion
+            .as_ref()
+            .map(|name| format!("; did you mean `{name}`?"))
+            .unwrap_or_default()
+    )]
+    UnknownName {
+        context: String,
+        name: String,
+        suggestion: Option<String>,
+    },
     #[error("{context}: {source}")]
     Arg { context: String, source: ArgError },
     #[error("call `{call}`: `{function}` is not a valid function name")]
@@ -208,21 +218,24 @@ impl Scenario {
         if self.calls.is_empty() {
             return Err(ScenarioError::NoCalls);
         }
-        let mut addresses = HashSet::new();
-        let names = self
+        let names: Vec<&str> = self
             .accounts
             .iter()
-            .chain(self.tokens.iter().map(|t| &t.name))
-            .chain(self.contracts.iter().map(|c| &c.name));
-        for name in names {
-            if !addresses.insert(name.as_str()) {
-                return Err(ScenarioError::DuplicateName(name.clone()));
+            .map(String::as_str)
+            .chain(self.tokens.iter().map(|t| t.name.as_str()))
+            .chain(self.contracts.iter().map(|c| c.name.as_str()))
+            .collect();
+        let mut addresses = HashSet::new();
+        for &name in &names {
+            if !addresses.insert(name) {
+                return Err(ScenarioError::DuplicateName(name.into()));
             }
         }
         let accounts: HashSet<_> = self.accounts.iter().map(String::as_str).collect();
         let unknown = |context: String, name: &str| ScenarioError::UnknownName {
             context,
             name: name.into(),
+            suggestion: closest_name(name, &names),
         };
         for token in &self.tokens {
             if !accounts.contains(token.admin.as_str()) {
@@ -284,6 +297,33 @@ impl Scenario {
         }
         Ok(())
     }
+}
+
+fn closest_name(name: &str, candidates: &[&str]) -> Option<String> {
+    let mut closest: Option<(&str, usize)> = None;
+    for &candidate in candidates {
+        let distance = edit_distance(name, candidate);
+        if distance <= 2 && closest.is_none_or(|(_, best)| distance < best) {
+            closest = Some((candidate, distance));
+        }
+    }
+    closest.map(|(candidate, _)| candidate.to_string())
+}
+
+fn edit_distance(left: &str, right: &str) -> usize {
+    let left: Vec<_> = left.chars().collect();
+    let right: Vec<_> = right.chars().collect();
+    let mut previous: Vec<_> = (0..=right.len()).collect();
+    for (i, left_char) in left.iter().enumerate() {
+        let mut current = vec![i + 1; right.len() + 1];
+        for (j, right_char) in right.iter().enumerate() {
+            current[j + 1] = (previous[j + 1] + 1)
+                .min(current[j] + 1)
+                .min(previous[j] + usize::from(left_char != right_char));
+        }
+        previous = current;
+    }
+    previous[right.len()]
 }
 
 #[cfg(test)]
@@ -394,6 +434,15 @@ function = "decimals"
         );
         assert!(err(&GOOD.replace("\"@alice\"", "\"@carol\"")).contains("`carol`"));
         assert!(err(&GOOD.replace("admin = \"alice\"", "admin = \"zed\"")).contains("`zed`"));
+    }
+
+    #[test]
+    fn suggests_close_unknown_names_only() {
+        let close = err(&GOOD.replace("\"@alice\"", "\"@alcie\""));
+        assert!(close.contains("did you mean `alice`?"), "{close}");
+
+        let unrelated = err(&GOOD.replace("\"@alice\"", "\"@carol\""));
+        assert!(!unrelated.contains("did you mean"), "{unrelated}");
     }
 
     #[test]

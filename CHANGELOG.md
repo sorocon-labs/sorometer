@@ -17,6 +17,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - Baseline checks warn about calls that are new or no longer run, so a renamed call cannot silently drop out of regression checking.
 
 ### Fixed
+- Unknown scenario references suggest the closest defined name when it is within two edits.
 - `advance_seconds` values that would push the ledger clock or sequence past their maximum stop the run with an error naming the call, instead of panicking or wrapping around.
 - `--warn-at` only accepts 1 to 100; `0` used to warn on every metric and values over 100 never warned.
 - Markdown output escapes `|` in call names and error messages, so they stay in one cell.
