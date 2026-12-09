@@ -72,6 +72,10 @@ pub struct Measurement {
 pub struct Report {
     /// Format version of this file.
     pub version: u32,
+    /// The sorometer version that wrote this report, e.g. `"sorometer 0.1.0"`.
+    /// Omitted in version 1 reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<String>,
     pub limits: Limits,
     pub measurements: Vec<Measurement>,
 }
@@ -89,7 +93,12 @@ pub enum ReportError {
 }
 
 impl Report {
-    pub const VERSION: u32 = 1;
+    pub const VERSION: u32 = 2;
+
+    /// Returns the generator identifier for this build, e.g. `"sorometer 0.1.0"`.
+    pub fn current_generator() -> String {
+        format!("sorometer {}", env!("CARGO_PKG_VERSION"))
+    }
 
     /// Parses a report written by `sorometer run -o`. Formats newer than
     /// [`Report::VERSION`] are refused: they may parse with fields ignored
@@ -244,6 +253,7 @@ pub(crate) mod fixtures {
     pub fn report(measurements: Vec<Measurement>) -> Report {
         Report {
             version: Report::VERSION,
+            generator: Some(Report::current_generator()),
             limits: limits(),
             measurements,
         }
@@ -305,5 +315,40 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("is not a sorometer report"), "{err}");
+    }
+
+    #[test]
+    fn new_reports_record_generator_and_version_2() {
+        let r = report(vec![measurement("a", 10, 20)]);
+        assert_eq!(r.version, 2);
+        let expected = format!("sorometer {}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(r.generator.as_deref(), Some(expected.as_str()));
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(
+            json.contains(&format!(r#""generator":"{expected}""#)),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn version_1_reports_without_generator_still_load() {
+        let mut r = report(vec![measurement("a", 10, 20)]);
+        r.version = 1;
+        r.generator = None;
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(!json.contains("generator"), "{json}");
+        let loaded = Report::from_json(&json).unwrap();
+        assert_eq!(loaded.version, 1);
+        assert_eq!(loaded.generator, None);
+        assert_eq!(loaded.measurements.len(), 1);
+    }
+
+    #[test]
+    fn generator_round_trips_through_json() {
+        let mut r = report(vec![measurement("a", 10, 20)]);
+        r.generator = Some("sorometer 9.9.9".into());
+        let json = serde_json::to_string(&r).unwrap();
+        let loaded = Report::from_json(&json).unwrap();
+        assert_eq!(loaded.generator.as_deref(), Some("sorometer 9.9.9"));
     }
 }

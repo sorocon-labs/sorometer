@@ -133,6 +133,7 @@ pub fn run(scenario: &Scenario) -> Result<Report, RunError> {
     }
     Ok(Report {
         version: Report::VERSION,
+        generator: Some(Report::current_generator()),
         limits: mainnet_limits(),
         measurements,
     })

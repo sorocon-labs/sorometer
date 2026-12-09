@@ -198,7 +198,11 @@ fn baseline_from_a_newer_sorometer_exits_2() {
     let json = fs::read_to_string(&current).unwrap();
     fs::write(
         &newer,
-        json.replacen("\"version\": 1", "\"version\": 99", 1),
+        json.replacen(
+            &format!("\"version\": {}", sorometer_report::Report::VERSION),
+            "\"version\": 99",
+            1,
+        ),
     )
     .unwrap();
 
