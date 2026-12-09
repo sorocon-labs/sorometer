@@ -284,3 +284,54 @@ fn warn_at_outside_1_to_100_exits_2() {
         .unwrap();
     assert!(ok.success());
 }
+
+#[test]
+fn only_filters_output_and_checks_while_running_all_calls() {
+    let dir = scratch("only");
+    let config = dir.join("sorometer.toml");
+    let budget = dir.join("budget.toml");
+    fs::write(
+        &config,
+        format!(
+            "{TRANSFER}\n[[calls]]\nname = \"balance\"\ncontract = \"usdc\"\nfunction = \"balance\"\nargs = [\"@bob\"]\n"
+        ),
+    )
+    .unwrap();
+    // `transfer` would fail this budget if checked, but `--only balance` checks only `balance`.
+    fs::write(
+        &budget,
+        "[calls.transfer]\ninstructions = 1\n\n[calls.balance]\ninstructions = 10_000_000\n",
+    )
+    .unwrap();
+
+    let out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--budget"])
+        .arg(&budget)
+        .args(["--only", "balance"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("balance"), "{stdout}");
+    assert!(!stdout.contains("transfer"), "{stdout}");
+}
+
+#[test]
+fn only_rejects_unknown_call_names() {
+    let dir = scratch("only_unknown");
+    let config = dir.join("sorometer.toml");
+    fs::write(&config, TRANSFER).unwrap();
+
+    let out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--only", "does_not_exist"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("unknown call `does_not_exist`"), "{stderr}");
+}

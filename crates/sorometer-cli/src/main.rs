@@ -1,7 +1,7 @@
 //! `sorometer`: measure what Soroban contract calls cost, compare against a
 //! baseline or budget, and exit non-zero when something grew too much.
 
-use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
+use std::{collections::HashSet, fs, path::PathBuf, process::ExitCode, sync::OnceLock};
 
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
@@ -79,6 +79,9 @@ enum Command {
         /// Warn when a measured value is below its budget cap by more than this share, in percent (1-100).
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
         max_headroom: Option<u32>,
+        /// Filter output and checks to the named call(s) (repeatable); every call still runs.
+        #[arg(long)]
+        only: Vec<String>,
         #[command(flatten)]
         check: CheckArgs,
     },
@@ -181,25 +184,57 @@ fn run(cli: Cli) -> Result<bool, String> {
             budget,
             allow_errors,
             max_headroom,
+            only,
             check,
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
             let scenario = Scenario::load(&config).map_err(|e| e.to_string())?;
-            let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
+            let keep: Option<HashSet<&str>> = if only.is_empty() {
+                None
+            } else {
+                let known: HashSet<&str> = scenario.calls.iter().map(|c| c.name.as_str()).collect();
+                for name in &only {
+                    if !known.contains(name.as_str()) {
+                        let available = scenario
+                            .calls
+                            .iter()
+                            .map(|c| c.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(format!(
+                            "unknown call `{name}` in --only (known: {available})"
+                        ));
+                    }
+                }
+                Some(only.iter().map(String::as_str).collect())
+            };
+            let mut report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
+            if let Some(keep) = &keep {
+                report
+                    .measurements
+                    .retain(|m| keep.contains(m.name.as_str()));
+            }
             if let Some(path) = &output {
                 let json = serde_json::to_string_pretty(&report).expect("reports always serialize");
                 fs::write(path, json + "\n")
                     .map_err(|e| format!("can't write {}: {e}", path.display()))?;
             }
-            let baseline = baseline.as_ref().map(read_report).transpose()?;
-            let budget = budget
+            let mut baseline = baseline.as_ref().map(read_report).transpose()?;
+            if let (Some(keep), Some(base)) = (&keep, baseline.as_mut()) {
+                base.measurements.retain(|m| keep.contains(m.name.as_str()));
+            }
+            let mut budget = budget
                 .map(|p| {
                     fs::read_to_string(&p)
                         .map_err(|e| format!("can't read {}: {e}", p.display()))
                         .and_then(|t| Budget::parse(&t).map_err(|e| e.to_string()))
                 })
                 .transpose()?;
+            if let (Some(keep), Some(b)) = (&keep, budget.as_mut()) {
+                b.calls
+                    .retain(|name, _| name == "*" || keep.contains(name.as_str()));
+            }
             let options = CheckOptions {
                 budget: budget.as_ref(),
                 baseline: baseline.as_ref(),

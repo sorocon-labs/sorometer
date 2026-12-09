@@ -83,6 +83,7 @@ Caps can be plain integers or strings with units:
 | `--format` | `table` | `table`, `markdown` or `json` |
 | `--human` | off | Use binary units (`KiB`, `MiB`, and so on) for byte metrics in table and Markdown output. JSON remains raw |
 | `--sort <metric>` | scenario order | Order table and Markdown rows by a metric, largest first (for example `--sort fee`). JSON keeps scenario order |
+| `--only <name>` | all calls | Filter output and checks to the named call(s) (repeatable). Every call still runs so shared ledger state is preserved |
 
 ## Checks
 
