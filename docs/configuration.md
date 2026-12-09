@@ -111,3 +111,6 @@ Caps can be plain integers or strings with units:
 | `args` | none | Extra `sorometer run` flags |
 
 The action builds sorometer from its own checkout, runs the scenario and appends the Markdown report to the job summary.
+
+| `baseline-from-branch` | | Branch name (for example `main`) to fetch the latest successful run's baseline artifact from; skips comparison with a notice if missing (requires `actions: read`) |
+| `baseline-artifact` | `sorometer-report` | Artifact name to download when `baseline-from-branch` is set |
