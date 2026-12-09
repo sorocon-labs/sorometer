@@ -120,10 +120,6 @@ jobs:
           output: sorometer-report.json
       - name: The report was written in the working directory
         run: test -s examples/sorometer-report.json
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sorometer-report
-          path: sorometer-report.json
 
   docs:
     name: Documentation site
