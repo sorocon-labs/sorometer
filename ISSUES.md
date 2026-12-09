@@ -23,7 +23,7 @@ The biggest gaps are **#12** (arguments need a type prefix because the contract 
 
 These touch one or two files and have an obvious finished state (`good first issue`): [#5](https://github.com/sorocon-labs/sorometer/issues/5), [#6](https://github.com/sorocon-labs/sorometer/issues/6), [#14](https://github.com/sorocon-labs/sorometer/issues/14), [#24](https://github.com/sorocon-labs/sorometer/issues/24), [#25](https://github.com/sorocon-labs/sorometer/issues/25), [#32](https://github.com/sorocon-labs/sorometer/issues/32), [#33](https://github.com/sorocon-labs/sorometer/issues/33), [#40](https://github.com/sorocon-labs/sorometer/issues/40), [#41](https://github.com/sorocon-labs/sorometer/issues/41), [#50](https://github.com/sorocon-labs/sorometer/issues/50), [#55](https://github.com/sorocon-labs/sorometer/issues/55), [#56](https://github.com/sorocon-labs/sorometer/issues/56), [#97](https://github.com/sorocon-labs/sorometer/issues/97), [#101](https://github.com/sorocon-labs/sorometer/issues/101), [#105](https://github.com/sorocon-labs/sorometer/issues/105), [#107](https://github.com/sorocon-labs/sorometer/issues/107), [#108](https://github.com/sorocon-labs/sorometer/issues/108).
 
-Comment on an issue to claim it, then start; you do not need to wait to be assigned. Issues marked **Overlaps** touch the same code as another issue: agree on who does what on the issue first.
+Comment on an issue to ask for it, then wait until a maintainer assigns it to you before you start. Pull requests for an issue that is not assigned to their author are closed without review. Issues marked **Overlaps** touch the same code as another issue: agree on who does what on the issue first.
 
 ---
 
