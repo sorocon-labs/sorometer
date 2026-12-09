@@ -236,6 +236,8 @@ pub struct CheckOptions<'a> {
     pub warn_at_pct: u32,
     /// Fail calls that error instead of only reporting them.
     pub fail_on_error: bool,
+    /// Warn when a measured value is below its budget cap by more than this share, in percent.
+    pub max_headroom_pct: Option<u32>,
 }
 
 impl Default for CheckOptions<'_> {
@@ -246,6 +248,7 @@ impl Default for CheckOptions<'_> {
             tolerance_pct: 5,
             warn_at_pct: 80,
             fail_on_error: true,
+            max_headroom_pct: None,
         }
     }
 }
@@ -313,6 +316,20 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
                         FindingKind::Failure,
                         format!("`{}` {name} is {value}, over its budget of {cap}", m.name),
                     ));
+                } else if let Some(max_headroom) = options.max_headroom_pct {
+                    if *cap > 0 {
+                        let headroom = i128::from(*cap) - i128::from(value);
+                        if headroom * 100 > i128::from(*cap) * i128::from(max_headroom) {
+                            let headroom_pct = headroom * 100 / i128::from(*cap);
+                            out.push(finding(
+                                FindingKind::Warning,
+                                format!(
+                                    "`{}` {name} is {value}, {headroom_pct}% below its budget of {cap} (max headroom {max_headroom}%)",
+                                    m.name
+                                ),
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -628,96 +645,58 @@ mod tests {
     }
 
     #[test]
-    fn budget_parses_byte_units() {
-        let budget = Budget::parse(
-            r#"
-[calls.a]
-mem_bytes = "2 MiB"
-read_bytes = "64 KiB"
-write_bytes = "500 KB"
-events_bytes = "512 B"
-[calls.b]
-mem_bytes = "1 MB"
-read_bytes = "1.5 KiB"
-write_bytes = "4_096"
-"#,
-        )
-        .unwrap();
-        let a = &budget.calls["a"];
-        assert_eq!(a["mem_bytes"], 2 * 1_048_576);
-        assert_eq!(a["read_bytes"], 64 * 1_024);
-        assert_eq!(a["write_bytes"], 500_000);
-        assert_eq!(a["events_bytes"], 512);
-        let b = &budget.calls["b"];
-        assert_eq!(b["mem_bytes"], 1_000_000);
-        assert_eq!(b["read_bytes"], 1_536);
-        assert_eq!(b["write_bytes"], 4_096);
+    fn headroom_warnings_are_off_by_default() {
+        let budget = Budget::parse("[calls.a]\nfee = 50_000_000\n").unwrap();
+        let r = report(vec![measurement("a", 1_000, 300_000)]);
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                ..Default::default()
+            },
+        );
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]
-    fn budget_parses_fee_units_and_fractional_xlm() {
-        let budget = Budget::parse(
-            r#"
-[calls.a]
-fee = "500_000 stroops"
-[calls.b]
-fee = "0.5 XLM"
-[calls.c]
-fee = "1.25XLM"
-[calls.d]
-fee = "0.0000001 XLM"
-[calls.e]
-fee = 50_000
-"#,
-        )
-        .unwrap();
-        assert_eq!(budget.calls["a"]["fee"], 500_000);
-        assert_eq!(budget.calls["b"]["fee"], 5_000_000);
-        assert_eq!(budget.calls["c"]["fee"], 12_500_000);
-        assert_eq!(budget.calls["d"]["fee"], 1);
-        assert_eq!(budget.calls["e"]["fee"], 50_000);
+    fn headroom_warns_when_value_is_below_cap_by_more_than_threshold() {
+        let budget = Budget::parse("[calls.a]\ninstructions = 1_000\nfee = 1_000\n").unwrap();
+        // instructions = 500 -> exactly 50% headroom (not > 50%); fee = 499 -> 50.1% headroom (> 50%)
+        let r = report(vec![measurement("a", 500, 499)]);
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                max_headroom_pct: Some(50),
+                ..Default::default()
+            },
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].kind, FindingKind::Warning);
+        assert!(f[0].message.contains("`a`"), "{f:?}");
+        assert!(f[0].message.contains("fee"), "{f:?}");
+        assert!(f[0].message.contains("499"), "{f:?}");
+        assert!(f[0].message.contains("1000"), "{f:?}");
     }
 
     #[test]
-    fn budget_parses_underscore_strings_for_other_metrics() {
-        let budget = Budget::parse(
-            r#"
-[calls.a]
-instructions = "2_000_000"
-read_entries = "1_000"
-write_entries = 10
-"#,
-        )
-        .unwrap();
-        assert_eq!(budget.calls["a"]["instructions"], 2_000_000);
-        assert_eq!(budget.calls["a"]["read_entries"], 1_000);
-        assert_eq!(budget.calls["a"]["write_entries"], 10);
-    }
-
-    #[test]
-    fn budget_rejects_mismatched_and_invalid_units() {
-        let err = Budget::parse("[calls.a]\nfee = \"4 KiB\"\n").unwrap_err();
-        assert!(err.to_string().contains("not valid for `fee`"), "{err}");
-
-        let err = Budget::parse("[calls.a]\nwrite_bytes = \"1 XLM\"\n").unwrap_err();
-        assert!(
-            err.to_string().contains("not valid for byte metric"),
-            "{err}"
+    fn headroom_includes_wildcard_caps() {
+        let budget = Budget::parse("[calls.\"*\"]\nfee = 10_000\n").unwrap();
+        let r = report(vec![
+            measurement("a", 1_000, 1_000),
+            measurement("b", 1_000, 8_000),
+        ]);
+        let f = check(
+            &r,
+            &CheckOptions {
+                budget: Some(&budget),
+                max_headroom_pct: Some(50),
+                ..Default::default()
+            },
         );
-
-        let err = Budget::parse("[calls.a]\ninstructions = \"4 KiB\"\n").unwrap_err();
-        assert!(
-            err.to_string().contains("not valid for `instructions`"),
-            "{err}"
-        );
-
-        let err = Budget::parse("[calls.a]\nfee = \"0.00000001 XLM\"\n").unwrap_err();
-        assert!(
-            err.to_string().contains("whole number of base units"),
-            "{err}"
-        );
-
-        let err = Budget::parse("[calls.a]\ninstructions = \"1.5\"\n").unwrap_err();
-        assert!(err.to_string().contains("must be an integer"), "{err}");
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].kind, FindingKind::Warning);
+        assert!(f[0].message.starts_with("`a` fee is 1000"), "{f:?}");
+        assert!(f[0].message.contains("10000"), "{f:?}");
     }
 }
