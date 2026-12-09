@@ -6,7 +6,7 @@ use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
-    check, render_diff_with_human_bytes, render_findings, render_with_human_bytes, Budget,
+    check, render_diff_with_human_bytes, render_findings, render_with_options, Budget,
     CheckOptions, Finding, FindingKind, Format, Report,
 };
 
@@ -73,6 +73,9 @@ enum Command {
         /// Report failing calls without failing the run.
         #[arg(long)]
         allow_errors: bool,
+        /// Append a total row summing each column across successful calls.
+        #[arg(long)]
+        totals: bool,
         #[command(flatten)]
         check: CheckArgs,
     },
@@ -143,10 +146,11 @@ fn report_and_check(
     format: Format,
     quiet: bool,
     human_bytes: bool,
+    totals: bool,
 ) -> bool {
     let findings = check(report, options);
     print_result(
-        || render_with_human_bytes(report, &findings, format, human_bytes),
+        || render_with_options(report, &findings, format, human_bytes, totals),
         &findings,
         format,
         quiet,
@@ -161,6 +165,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             baseline,
             budget,
             allow_errors,
+            totals,
             check,
         } => {
             let format = format_of(&check.format)?;
@@ -192,6 +197,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 format,
                 check.quiet,
                 check.human,
+                totals,
             ))
         }
         Command::Compare {

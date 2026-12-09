@@ -45,6 +45,10 @@ fn header(metric: Metric) -> &'static str {
 
 /// Groups digits in thousands: 1234567 -> "1,234,567".
 pub fn thousands(n: i64) -> String {
+    thousands_i128(i128::from(n))
+}
+
+fn thousands_i128(n: i128) -> String {
     let digits = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -57,6 +61,36 @@ pub fn thousands(n: i64) -> String {
         format!("-{out}")
     } else {
         out
+    }
+}
+
+fn human_size_i128(n: i128) -> String {
+    const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    let magnitude = n.unsigned_abs();
+    if magnitude < 1024 {
+        return format!("{} B", thousands_i128(n));
+    }
+
+    let mut value = magnitude as f64;
+    let mut unit = 0;
+    while value >= 1023.995 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let sign = if n < 0 { "-" } else { "" };
+    format!("{sign}{value:.2} {}", UNITS[unit])
+}
+
+fn value_i128(metric: Metric, n: i128, human_bytes: bool) -> String {
+    if human_bytes
+        && matches!(
+            metric,
+            Metric::MemBytes | Metric::ReadBytes | Metric::WriteBytes | Metric::EventsBytes
+        )
+    {
+        human_size_i128(n)
+    } else {
+        thousands_i128(n)
     }
 }
 
@@ -94,7 +128,11 @@ fn value(metric: Metric, n: i64, human_bytes: bool) -> String {
 fn cell(report: &Report, metric: Metric, n: i64, human_bytes: bool) -> String {
     match metric.limit(&report.limits) {
         Some(limit) if limit > 0 => {
-            format!("{} ({}%)", value(metric, n, human_bytes), n * 100 / limit)
+            format!(
+                "{} ({}%)",
+                value(metric, n, human_bytes),
+                i128::from(n) * 100 / i128::from(limit)
+            )
         }
         _ => value(metric, n, human_bytes),
     }
@@ -185,9 +223,47 @@ fn markdown_table(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
     out
 }
 
-fn table(report: &Report, human_bytes: bool) -> String {
-    let mut out = aligned(&headers(), &rows(report, human_bytes));
+fn totals_row(report: &Report, human_bytes: bool) -> (Vec<String>, usize) {
+    let mut sums = [0_i128; COLUMNS.len()];
+    let mut failed = 0usize;
+    for m in &report.measurements {
+        match m.outcome {
+            Outcome::Ok => {
+                for (slot, &c) in sums.iter_mut().zip(COLUMNS.iter()) {
+                    *slot += i128::from(c.value(m));
+                }
+            }
+            Outcome::Error { .. } => failed += 1,
+        }
+    }
+    let mut row = vec!["total".to_string()];
+    row.extend(
+        COLUMNS
+            .iter()
+            .zip(sums.iter())
+            .map(|(&c, &sum)| value_i128(c, sum, human_bytes)),
+    );
+    (row, failed)
+}
+
+fn failed_totals_note(failed: usize) -> String {
+    let noun = if failed == 1 { "call" } else { "calls" };
+    format!("Total excludes {failed} failed {noun}.")
+}
+
+fn table(report: &Report, human_bytes: bool, totals: bool) -> String {
+    let mut table_rows = rows(report, human_bytes);
+    let mut excluded_failed = 0usize;
+    if totals {
+        let (total_row, failed) = totals_row(report, human_bytes);
+        table_rows.push(total_row);
+        excluded_failed = failed;
+    }
+    let mut out = aligned(&headers(), &table_rows);
     out.extend(errors(report));
+    if excluded_failed > 0 {
+        out.push(failed_totals_note(excluded_failed));
+    }
     out.push(String::new());
     out.push(format!(
         "Percentages are of the per-transaction limit ({}).",
@@ -201,12 +277,23 @@ fn markdown_cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
 }
 
-fn markdown(report: &Report, human_bytes: bool) -> String {
-    let mut out = markdown_table(&headers(), &rows(report, human_bytes));
+fn markdown(report: &Report, human_bytes: bool, totals: bool) -> String {
+    let mut table_rows = rows(report, human_bytes);
+    let mut excluded_failed = 0usize;
+    if totals {
+        let (total_row, failed) = totals_row(report, human_bytes);
+        table_rows.push(total_row);
+        excluded_failed = failed;
+    }
+    let mut out = markdown_table(&headers(), &table_rows);
     let failed = errors(report);
     if !failed.is_empty() {
         out.push(String::new());
         out.extend(failed);
+    }
+    if excluded_failed > 0 {
+        out.push(String::new());
+        out.push(failed_totals_note(excluded_failed));
     }
     out.push(String::new());
     out.push(format!(
@@ -254,12 +341,24 @@ pub fn render_with_human_bytes(
     format: Format,
     human_bytes: bool,
 ) -> String {
+    render_with_options(report, findings, format, human_bytes, false)
+}
+
+/// Renders a report with optional human-readable byte units and a `total` row.
+/// JSON output always retains raw numeric values without a synthetic total row.
+pub fn render_with_options(
+    report: &Report,
+    findings: &[Finding],
+    format: Format,
+    human_bytes: bool,
+    totals: bool,
+) -> String {
     let mut out = match format {
         Format::Json => {
             return serde_json::to_string_pretty(report).expect("reports always serialize")
         }
-        Format::Table => table(report, human_bytes),
-        Format::Markdown => markdown(report, human_bytes),
+        Format::Table => table(report, human_bytes, totals),
+        Format::Markdown => markdown(report, human_bytes, totals),
     };
     push_findings(&mut out, findings, format);
     out
@@ -599,5 +698,68 @@ mod tests {
         let r = report(vec![measurement("a", 1, 1)]);
         let out = render(&r, &[], Format::Json);
         assert_eq!(serde_json::from_str::<Report>(&out).unwrap(), r);
+    }
+
+    #[test]
+    fn totals_row_only_appears_when_enabled() {
+        let r = report(vec![
+            measurement("approve", 1_000, 100),
+            measurement("deposit", 2_000, 250),
+        ]);
+        let default_table = render(&r, &[], Format::Table);
+        assert!(
+            !default_table.lines().any(|l| l.starts_with("total")),
+            "{default_table}"
+        );
+
+        let with_totals = render_with_options(&r, &[], Format::Table, false, true);
+        let total_line = with_totals
+            .lines()
+            .find(|l| l.starts_with("total"))
+            .expect("total row present");
+        assert!(total_line.contains("3,000"), "{total_line}");
+        assert!(total_line.contains("350"), "{total_line}");
+
+        let md = render_with_options(&r, &[], Format::Markdown, false, true);
+        assert!(md.contains("| total | 3,000 |"), "{md}");
+        assert!(md.contains("| 350 |"), "{md}");
+    }
+
+    #[test]
+    fn totals_excludes_failed_calls_and_notes_count() {
+        let mut failed = measurement("withdraw", 9_999, 999);
+        failed.outcome = Outcome::Error {
+            message: "trap".into(),
+        };
+        let r = report(vec![measurement("deposit", 1_500, 200), failed]);
+        let table_out = render_with_options(&r, &[], Format::Table, false, true);
+        let total_line = table_out
+            .lines()
+            .find(|l| l.starts_with("total"))
+            .expect("total row");
+        assert!(total_line.contains("1,500"), "{total_line}");
+        assert!(total_line.contains("200"), "{total_line}");
+        assert!(
+            table_out.contains("Total excludes 1 failed call."),
+            "{table_out}"
+        );
+
+        let md_out = render_with_options(&r, &[], Format::Markdown, false, true);
+        assert!(md_out.contains("Total excludes 1 failed call."), "{md_out}");
+    }
+
+    #[test]
+    fn totals_uses_i128_without_overflowing_i64() {
+        let r = report(vec![
+            measurement("a", i64::MAX, i64::MAX),
+            measurement("b", 1, 1),
+        ]);
+        let expected = thousands_i128(i128::from(i64::MAX) + 1);
+        let out = render_with_options(&r, &[], Format::Table, false, true);
+        let total_line = out
+            .lines()
+            .find(|l| l.starts_with("total"))
+            .expect("total row");
+        assert!(total_line.contains(&expected), "{total_line}");
     }
 }

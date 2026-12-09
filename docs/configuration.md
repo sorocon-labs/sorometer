@@ -75,6 +75,7 @@ The wildcard caps apply to calls without their own table. A named table fully re
 |---|---|---|
 | `--format` | `table` | `table`, `markdown` or `json` |
 | `--human` | off | Use binary units (`KiB`, `MiB`, and so on) for byte metrics in table and Markdown output. JSON remains raw |
+| `--totals` | off | Append a `total` row summing each column over successful calls in table and Markdown output (failed calls are excluded and noted) |
 
 ## Checks
 
