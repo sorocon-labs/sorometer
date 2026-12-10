@@ -121,6 +121,40 @@ fn budget_overrun_exits_1() {
 }
 
 #[test]
+fn compare_applies_budget_and_exits_1_on_overrun() {
+    let dir = scratch("compare-budget");
+    let config = dir.join("sorometer.toml");
+    let report = dir.join("report.json");
+    let budget = dir.join("budget.toml");
+    fs::write(&config, TRANSFER).unwrap();
+    fs::write(&budget, "[calls.transfer]\ninstructions = 1\n").unwrap();
+
+    let run = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .arg("-o")
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let out = bin()
+        .arg("compare")
+        .arg(&report)
+        .arg(&report)
+        .arg("--budget")
+        .arg(&budget)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("over its budget of 1"));
+}
+
+#[test]
 fn quiet_prints_only_findings() {
     let dir = scratch("quiet");
     let config = dir.join("sorometer.toml");
@@ -283,4 +317,42 @@ fn warn_at_outside_1_to_100_exits_2() {
         .status()
         .unwrap();
     assert!(ok.success());
+}
+
+#[test]
+fn run_finds_config_in_parent_directories() {
+    let root = scratch("parent-config");
+    let subdirectory = root.join("contracts").join("token");
+    fs::create_dir_all(&subdirectory).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join("sorometer.toml"), TRANSFER).unwrap();
+
+    let out = bin()
+        .arg("run")
+        .current_dir(&subdirectory)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("Using scenario file"));
+    assert!(stderr.contains("sorometer.toml"));
+}
+
+#[test]
+fn run_lists_searched_directories_when_config_is_missing() {
+    let root = scratch("missing-parent-config");
+    let subdirectory = root.join("contracts").join("token");
+    fs::create_dir_all(&subdirectory).unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+
+    let out = bin()
+        .arg("run")
+        .current_dir(&subdirectory)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr.contains("searched directories"));
+    assert!(stderr.contains(&subdirectory.display().to_string()));
+    assert!(stderr.contains(&root.display().to_string()));
 }
