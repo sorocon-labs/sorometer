@@ -1,6 +1,6 @@
 # Issues
 
-Seventy-four scoped issues across the seven sorometer modules, tagged **trivial**, **medium** or **high** by implementation effort, not by importance.
+Eighty-three scoped issues across the seven sorometer modules, tagged **trivial**, **medium** or **high** by implementation effort, not by importance.
 
 Every issue names the files and functions involved, says what to change, and lists acceptance criteria a reviewer can check, including tests. They come from the code as it is: where an issue says a field is an `i64` or a check skips a case, that is a real line in this repository.
 
@@ -10,18 +10,18 @@ The biggest gaps are **#12** (arguments need a type prefix because the contract 
 
 | Module | Issues | trivial | medium | high |
 |---|---|---|---|---|
-| `module:scenario`: scenario file and arguments | 12 | 8 | 3 | 1 |
+| `module:scenario`: scenario file and arguments | 13 | 9 | 3 | 1 |
 | `module:runner`: Soroban host runner | 12 | 5 | 5 | 2 |
-| `module:report`: report model and output | 11 | 9 | 2 | 0 |
-| `module:budget`: limit, budget and baseline checks | 10 | 6 | 4 | 0 |
+| `module:report`: report model and output | 12 | 9 | 3 | 0 |
+| `module:budget`: limit, budget and baseline checks | 12 | 7 | 5 | 0 |
 | `module:cli`: the sorometer command | 10 | 7 | 3 | 0 |
-| `module:action`: the GitHub Action | 10 | 6 | 4 | 0 |
-| `module:devx`: CI, docs, examples | 9 | 5 | 3 | 1 |
-| **Total** | **74** | **46** | **24** | **4** |
+| `module:action`: the GitHub Action | 12 | 7 | 5 | 0 |
+| `module:devx`: CI, docs, examples | 12 | 6 | 5 | 1 |
+| **Total** | **83** | **50** | **29** | **4** |
 
 ## Where to start
 
-These touch one or two files and have an obvious finished state (`good first issue`): [#5](https://github.com/sorocon-labs/sorometer/issues/5), [#6](https://github.com/sorocon-labs/sorometer/issues/6), [#14](https://github.com/sorocon-labs/sorometer/issues/14), [#24](https://github.com/sorocon-labs/sorometer/issues/24), [#25](https://github.com/sorocon-labs/sorometer/issues/25), [#32](https://github.com/sorocon-labs/sorometer/issues/32), [#33](https://github.com/sorocon-labs/sorometer/issues/33), [#40](https://github.com/sorocon-labs/sorometer/issues/40), [#41](https://github.com/sorocon-labs/sorometer/issues/41), [#50](https://github.com/sorocon-labs/sorometer/issues/50), [#55](https://github.com/sorocon-labs/sorometer/issues/55), [#56](https://github.com/sorocon-labs/sorometer/issues/56), [#97](https://github.com/sorocon-labs/sorometer/issues/97), [#101](https://github.com/sorocon-labs/sorometer/issues/101), [#105](https://github.com/sorocon-labs/sorometer/issues/105), [#107](https://github.com/sorocon-labs/sorometer/issues/107), [#108](https://github.com/sorocon-labs/sorometer/issues/108).
+These touch one or two files and have an obvious finished state (`good first issue`): [#5](https://github.com/sorocon-labs/sorometer/issues/5), [#6](https://github.com/sorocon-labs/sorometer/issues/6), [#14](https://github.com/sorocon-labs/sorometer/issues/14), [#24](https://github.com/sorocon-labs/sorometer/issues/24), [#25](https://github.com/sorocon-labs/sorometer/issues/25), [#32](https://github.com/sorocon-labs/sorometer/issues/32), [#33](https://github.com/sorocon-labs/sorometer/issues/33), [#40](https://github.com/sorocon-labs/sorometer/issues/40), [#41](https://github.com/sorocon-labs/sorometer/issues/41), [#50](https://github.com/sorocon-labs/sorometer/issues/50), [#55](https://github.com/sorocon-labs/sorometer/issues/55), [#56](https://github.com/sorocon-labs/sorometer/issues/56), [#97](https://github.com/sorocon-labs/sorometer/issues/97), [#101](https://github.com/sorocon-labs/sorometer/issues/101), [#105](https://github.com/sorocon-labs/sorometer/issues/105), [#107](https://github.com/sorocon-labs/sorometer/issues/107), [#108](https://github.com/sorocon-labs/sorometer/issues/108), [#151](https://github.com/sorocon-labs/sorometer/issues/151), [#154](https://github.com/sorocon-labs/sorometer/issues/154), [#155](https://github.com/sorocon-labs/sorometer/issues/155), [#159](https://github.com/sorocon-labs/sorometer/issues/159).
 
 Comment on an issue to ask for it, then wait until a maintainer assigns it to you before you start. Pull requests for an issue that is not assigned to their author are closed without review. Issues marked **Overlaps** touch the same code as another issue: agree on who does what on the issue first.
 
@@ -50,6 +50,8 @@ Paths: `crates/sorometer-core/src/scenario.rs`, `args.rs`
   `expect = "error"` accepts any failure: in `measure` in `crates/sorometer-core/src/runner.rs`, `(Expect::Error, Some(_))` becomes `Outcome::Ok`.
 - **[#97](https://github.com/sorocon-labs/sorometer/issues/97) Durations such as `2h` for `advance_seconds`** (enhancement, good first issue)
   `Call.advance_seconds` in `crates/sorometer-core/src/scenario.rs` takes a number of seconds, so moving the clock by 30 days for a vesting or TTL test is written `advance_seconds = 2592000`, which is hard to read and easy to get wrong.
+- **[#151](https://github.com/sorocon-labs/sorometer/issues/151) Warn about accounts, tokens and contracts that no call uses** (enhancement, good first issue)
+  `Scenario::validate` in `crates/sorometer-core/src/scenario.rs` rejects names that are referenced but not defined, but not the other way round.
 
 ### medium
 
@@ -143,6 +145,8 @@ Paths: `crates/sorometer-report/src/model.rs`, `render.rs`
   Overlaps: #33.
 - **[#30](https://github.com/sorocon-labs/sorometer/issues/30) JUnit XML output** (enhancement)
   CI systems (GitLab, Jenkins, Azure) show test failures from JUnit XML.
+- **[#152](https://github.com/sorocon-labs/sorometer/issues/152) Warn when a baseline call ran with different inputs** (enhancement)
+  Baseline checks in `crates/sorometer-report/src/budget.rs` match calls by name only.
 
 ---
 
@@ -164,6 +168,8 @@ Paths: `crates/sorometer-report/src/budget.rs`
   Improvements never fail, so a baseline can become much looser than the code it guards and later regressions up to that level pass.
 - **[#103](https://github.com/sorocon-labs/sorometer/issues/103) Units in budget caps** (enhancement)
   `CallBudget` in `crates/sorometer-report/src/budget.rs` is a map of `i64`, so caps are raw numbers such as `write_bytes = 65536` and `fee = 5000000`, which reviewers have to convert in their heads.
+- **[#154](https://github.com/sorocon-labs/sorometer/issues/154) `--deny-warnings` to fail on warnings** (enhancement, good first issue)
+  Warnings (near a network limit, calls added or removed, a stale baseline) never change the exit code, as `docs/adr/004-findings-and-exit-codes.md` describes.
 
 ### medium
 
@@ -175,6 +181,8 @@ Paths: `crates/sorometer-report/src/budget.rs`
   Checks always use `InvocationResourceLimits::mainnet()`.
 - **[#104](https://github.com/sorocon-labs/sorometer/issues/104) Flag budgets with too much headroom** (enhancement)
   A cap far above what a call uses protects nothing: `fee = 50_000_000` on a call that costs 300,000 lets it grow more than 150 times before anything fails.
+- **[#153](https://github.com/sorocon-labs/sorometer/issues/153) Patterns in budget call names** (enhancement)
+  `Budget.calls` in `crates/sorometer-report/src/budget.rs` takes exact call names plus a single `"*"` wildcard.
 
 ---
 
@@ -230,6 +238,8 @@ Paths: `action.yml`
   The action writes the JSON report to `inputs.output` but leaves it on the runner (`action.yml`).
 - **[#109](https://github.com/sorocon-labs/sorometer/issues/109) Annotations for findings** (enhancement)
   Findings only appear in the job summary and the log (`action.yml` tees the Markdown output into `$GITHUB_STEP_SUMMARY`).
+- **[#155](https://github.com/sorocon-labs/sorometer/issues/155) Test the annotation code the action runs, not a copy** (enhancement, good first issue)
+  The "Action annotation formatting and escaping" step in `.github/workflows/ci.yml` pastes the annotation loop from `action.yml` and tests the copy.
 
 ### medium
 
@@ -242,6 +252,8 @@ Paths: `action.yml`
 - **[#54](https://github.com/sorocon-labs/sorometer/issues/54) Download a prebuilt binary instead of compiling** (enhancement)
   Even with caching, the first run compiles sorometer.
   Overlaps: #61.
+- **[#156](https://github.com/sorocon-labs/sorometer/issues/156) Run the action on macOS and Windows** (enhancement)
+  The `examples` job in `.github/workflows/ci.yml` runs the action only on `ubuntu-latest`.
 
 ---
 
@@ -261,6 +273,8 @@ Paths: `.github`, `docs`, `examples`
   `Cargo.toml` has no `rust-version`, so users on older toolchains get confusing errors from the Soroban host crates.
 - **[#59](https://github.com/sorocon-labs/sorometer/issues/59) Windows CI job** (enhancement)
   sorometer resolves WASM paths relative to the scenario file, and contributors on Windows run it, but CI only runs on Linux.
+- **[#159](https://github.com/sorocon-labs/sorometer/issues/159) Test coverage report in CI** (enhancement, good first issue)
+  Nothing shows which parts of the crates the tests reach.
 
 ### medium
 
@@ -271,6 +285,10 @@ Paths: `.github`, `docs`, `examples`
 - **[#62](https://github.com/sorocon-labs/sorometer/issues/62) Publish the crates to crates.io** (enhancement)
   `cargo install sorometer-cli` does not work because nothing is published, and other tools cannot depend on `sorometer-report`.
   Overlaps: #61.
+- **[#157](https://github.com/sorocon-labs/sorometer/issues/157) JSON Schema for `sorometer.toml` and budget files** (enhancement)
+  Editors cannot complete or check keys in `sorometer.toml` or budget files.
+- **[#158](https://github.com/sorocon-labs/sorometer/issues/158) Fuzz the parsers** (testing)
+  Scenario and budget files come from users and pull requests.
 
 ### high
 
