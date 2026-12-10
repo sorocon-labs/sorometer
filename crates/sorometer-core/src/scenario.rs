@@ -119,7 +119,7 @@ pub enum Expect {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "CallRaw")]
 pub struct Call {
     /// Unique name; budgets and baselines refer to the call by it.
     pub name: String,
@@ -138,10 +138,94 @@ pub struct Call {
     pub expect: Expect,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CallRaw {
+    name: String,
+    contract: String,
+    function: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default = "Call::default_repeat")]
+    repeat: u32,
+    #[serde(default)]
+    advance_seconds: Option<AdvanceSecondsInput>,
+    #[serde(default)]
+    expect: Expect,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AdvanceSecondsInput {
+    Integer(u64),
+    Duration(String),
+}
+
 impl Call {
     fn default_repeat() -> u32 {
         1
     }
+}
+
+impl TryFrom<CallRaw> for Call {
+    type Error = String;
+
+    fn try_from(raw: CallRaw) -> Result<Self, Self::Error> {
+        let advance_seconds = match raw.advance_seconds {
+            None => 0,
+            Some(AdvanceSecondsInput::Integer(seconds)) => seconds,
+            Some(AdvanceSecondsInput::Duration(value)) => {
+                parse_advance_duration(&raw.name, &value)?
+            }
+        };
+        Ok(Call {
+            name: raw.name,
+            contract: raw.contract,
+            function: raw.function,
+            args: raw.args,
+            repeat: raw.repeat,
+            advance_seconds,
+            expect: raw.expect,
+        })
+    }
+}
+
+fn parse_advance_duration(call: &str, value: &str) -> Result<u64, String> {
+    let invalid = || {
+        format!(
+            "call `{call}`: invalid advance_seconds `{value}`; use durations such as `30s`, `5m`, `2h` or `1d 12h`"
+        )
+    };
+    let mut total = 0u64;
+    let mut found = false;
+
+    for part in value.split_whitespace() {
+        found = true;
+        let Some(unit) = part.as_bytes().last().copied() else {
+            return Err(invalid());
+        };
+        let multiplier = match unit {
+            b's' => 1,
+            b'm' => 60,
+            b'h' => 60 * 60,
+            b'd' => 24 * 60 * 60,
+            _ => return Err(invalid()),
+        };
+        let amount = &part[..part.len() - 1];
+        if amount.is_empty() || !amount.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        let amount = amount.parse::<u64>().map_err(|_| invalid())?;
+        total = amount
+            .checked_mul(multiplier)
+            .and_then(|seconds| total.checked_add(seconds))
+            .ok_or_else(|| format!("call `{call}`: advance_seconds `{value}` overflows"))?;
+    }
+
+    if !found {
+        return Err(invalid());
+    }
+    Ok(total)
 }
 
 #[derive(Debug, Error)]
@@ -365,6 +449,36 @@ args = ["@bob", "@alice", "i128:10"]
         assert_eq!(s.calls[1].repeat, 1);
         assert_eq!(s.calls[1].expect, Expect::Ok);
         assert_eq!(s.ledger.timestamp, 1_700_000_000);
+    }
+
+    #[test]
+    fn accepts_integer_and_unit_durations_for_advance_seconds() {
+        let text = GOOD
+            .replace("repeat = 3", "repeat = 3\nadvance_seconds = \"1d 12h\"")
+            .replace(
+                "function = \"transfer\"",
+                "function = \"transfer\"\nadvance_seconds = 90",
+            );
+        let scenario = Scenario::parse(&text).unwrap();
+        assert_eq!(scenario.calls[0].advance_seconds, 129_600);
+        assert_eq!(scenario.calls[1].advance_seconds, 90);
+    }
+
+    #[test]
+    fn rejects_unknown_units_and_duration_overflow_with_call_name() {
+        let unknown = err(&GOOD.replace(
+            "function = \"increment\"",
+            "function = \"increment\"\nadvance_seconds = \"2w\"",
+        ));
+        assert!(unknown.contains("call `increment`"), "{unknown}");
+        assert!(unknown.contains("invalid advance_seconds"), "{unknown}");
+
+        let overflow = err(&GOOD.replace(
+            "function = \"increment\"",
+            "function = \"increment\"\nadvance_seconds = \"18446744073709551615d\"",
+        ));
+        assert!(overflow.contains("call `increment`"), "{overflow}");
+        assert!(overflow.contains("overflows"), "{overflow}");
     }
 
     #[test]

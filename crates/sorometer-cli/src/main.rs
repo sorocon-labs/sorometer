@@ -1,7 +1,12 @@
 //! `sorometer`: measure what Soroban contract calls cost, compare against a
 //! baseline or budget, and exit non-zero when something grew too much.
 
-use std::{fs, path::PathBuf, process::ExitCode, sync::OnceLock};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::OnceLock,
+};
 
 use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
@@ -62,8 +67,8 @@ enum Command {
     /// Run a scenario and report what each call costs.
     Run {
         /// Scenario file.
-        #[arg(short, long, default_value = "sorometer.toml")]
-        config: PathBuf,
+        #[arg(short, long)]
+        config: Option<PathBuf>,
         /// Also write the report as JSON to this file (use it as a baseline later).
         #[arg(short, long)]
         output: Option<PathBuf>,
@@ -87,6 +92,9 @@ enum Command {
     Compare {
         baseline: PathBuf,
         current: PathBuf,
+        /// A TOML file of per-call caps.
+        #[arg(long)]
+        budget: Option<PathBuf>,
         #[command(flatten)]
         check: CheckArgs,
     },
@@ -116,6 +124,39 @@ fn read_report(path: &PathBuf) -> Result<Report, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
     Report::from_json(&text).map_err(|e| format!("{} {e}", path.display()))
+}
+
+fn read_budget(path: &Path) -> Result<Budget, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
+    Budget::parse(&text).map_err(|e| format!("{} {e}", path.display()))
+}
+
+fn find_config_file() -> Result<PathBuf, String> {
+    let mut directory =
+        env::current_dir().map_err(|e| format!("can't determine current directory: {e}"))?;
+    let mut searched = Vec::new();
+
+    loop {
+        searched.push(directory.display().to_string());
+        let candidate = directory.join("sorometer.toml");
+        if candidate.is_file() {
+            eprintln!("Using scenario file: {}", candidate.display());
+            return Ok(candidate);
+        }
+        if directory.join(".git").exists() {
+            break;
+        }
+        let Some(parent) = directory.parent() else {
+            break;
+        };
+        directory = parent.to_path_buf();
+    }
+
+    Err(format!(
+        "can't find sorometer.toml; searched directories: {}",
+        searched.join(", ")
+    ))
 }
 
 fn format_of(name: &str) -> Result<Format, String> {
@@ -185,6 +226,10 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
+            let config = match config {
+                Some(path) => path,
+                None => find_config_file()?,
+            };
             let scenario = Scenario::load(&config).map_err(|e| e.to_string())?;
             let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
             if let Some(path) = &output {
@@ -193,13 +238,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                     .map_err(|e| format!("can't write {}: {e}", path.display()))?;
             }
             let baseline = baseline.as_ref().map(read_report).transpose()?;
-            let budget = budget
-                .map(|p| {
-                    fs::read_to_string(&p)
-                        .map_err(|e| format!("can't read {}: {e}", p.display()))
-                        .and_then(|t| Budget::parse(&t).map_err(|e| e.to_string()))
-                })
-                .transpose()?;
+            let budget = budget.as_deref().map(read_budget).transpose()?;
             let options = CheckOptions {
                 budget: budget.as_ref(),
                 baseline: baseline.as_ref(),
@@ -220,13 +259,16 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Compare {
             baseline,
             current,
+            budget,
             check,
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
             let baseline = read_report(&baseline)?;
             let current = read_report(&current)?;
+            let budget = budget.as_deref().map(read_budget).transpose()?;
             let options = CheckOptions {
+                budget: budget.as_ref(),
                 baseline: Some(&baseline),
                 tolerance_pct: check.tolerance,
                 warn_at_pct: check.warn_at,

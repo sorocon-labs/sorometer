@@ -2,7 +2,7 @@
 
 ## Scenario file
 
-`sorometer.toml` by default (`-c` to choose another). Unknown keys are rejected, and every name and argument is checked before anything runs.
+`sorometer.toml` is used by default. From the current directory, sorometer searches each parent for the file and stops at the repository root (a directory containing `.git`). It prints the selected file. Use `-c` to specify a path directly. Unknown keys are rejected, and every name and argument is checked before anything runs.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -23,7 +23,7 @@
 | `calls.function` | symbol | required | Function name |
 | `calls.args` | list of arguments | `[]` | Arguments |
 | `calls.repeat` | integer, at least 1 | `1` | Run this many times and measure the last run |
-| `calls.advance_seconds` | integer | `0` | Move the clock forward before each run (and the sequence by one ledger per five seconds) |
+| `calls.advance_seconds` | integer or duration | `0` | Move the clock forward before each run (and the sequence by one ledger per five seconds); durations accept `s`, `m`, `h` and `d`, e.g. `"1d 12h"` |
 | `calls.expect` | `"ok"` or `"error"` | `"ok"` | With `"error"`, the call must fail and its failure path is measured |
 
 Names are shared between accounts, tokens and contracts, so each must be unique. Calls run in order on one ledger: later calls see what earlier calls wrote. Authorization is mocked, so every `require_auth` passes.
@@ -88,7 +88,7 @@ Caps can be plain integers or strings with units:
 | Check | Fails when | Flag |
 |---|---|---|
 | Network limits | A metric exceeds the Mainnet per-transaction limit. A warning at `--warn-at` percent (80) | `--warn-at` |
-| Budget | A metric exceeds its cap. Optional `--max-headroom <pct>` warns when a measured value is below its cap by more than `<pct>`% (including `*` wildcard caps) | `--budget`, `--max-headroom` |
+| Budget | A metric exceeds its cap. Optional `--max-headroom <pct>` warns when a measured value is below its cap by more than `<pct>`% (including `*` wildcard caps) | `--budget` on `run` or `compare`, `--max-headroom` |
 | Baseline | Fails if a metric grows more than `--tolerance` percent (5); warns to refresh the baseline if it drops by more than twice that tolerance | `--baseline`, `--tolerance` |
 | Errors | A call failed unexpectedly | `--allow-errors` turns this into a warning |
 
@@ -113,6 +113,8 @@ Caps can be plain integers or strings with units:
 | `tolerance` | `5` | Allowed growth in percent |
 | `output` | `sorometer-report.json` | Where the JSON report is written |
 | `args` | none | Extra `sorometer run` flags |
+
+`sorometer compare baseline.json current.json --budget budget.toml` applies the same per-call caps to saved report comparisons as `run --budget`.
 
 The action builds sorometer from its own checkout, runs the scenario and appends the Markdown report to the job summary.
 
