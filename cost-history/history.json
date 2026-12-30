@@ -560,6 +560,57 @@
      "fee": 4306
     }
    }
+  },
+  {
+   "sha": "231bf3421217f0dcd2b85b9631bcd7ffceebee80",
+   "date": "2026-12-30T20:43:28+01:00",
+   "subject": "Merge pull request #185 from devchinon/feat/json-schemas",
+   "calls": {
+    "counter first increment": {
+     "instructions": 227186,
+     "fee": 7984
+    },
+    "counter steady increment": {
+     "instructions": 230481,
+     "fee": 4338
+    },
+    "notes put 16 bytes": {
+     "instructions": 318260,
+     "fee": 2211974
+    },
+    "notes put 4 KB": {
+     "instructions": 320648,
+     "fee": 2376609
+    },
+    "notes get 4 KB": {
+     "instructions": 288933,
+     "fee": 203
+    },
+    "notes get missing": {
+     "instructions": 283692,
+     "fee": 199
+    },
+    "xlm transfer": {
+     "instructions": 166563,
+     "fee": 3332259
+    },
+    "vault deposit": {
+     "instructions": 556743,
+     "fee": 3345728
+    },
+    "vault withdraw": {
+     "instructions": 552227,
+     "fee": 2213350
+    },
+    "vault balance": {
+     "instructions": 324177,
+     "fee": 227
+    },
+    "vault withdraw too much": {
+     "instructions": 346924,
+     "fee": 4306
+    }
+   }
   }
  ]
 }
