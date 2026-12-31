@@ -5,6 +5,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
+- `cli`: `sorometer check [-c sorometer.toml] [--budget budget.toml]` validates scenarios, WASM paths, argument syntax, and budgets without deploying or running contracts, reporting all errors at once (exit 2) and warning on unused budget entries (#106).
 - Environment variable expansion (`${VAR}`, `${VAR:-default}`, and `$${` for a literal `${`) in `contracts.wasm`, `contracts.constructor`, and `calls.args`, evaluated after TOML parsing.
 - Spell check job in CI using `typos` with an allow-list in `.typos.toml` for Soroban and project terms.
 - Test coverage job in CI: a table for each file in the job summary and an `lcov` artifact, without a minimum. `docs/modules/devx.md` explains how to run it locally.

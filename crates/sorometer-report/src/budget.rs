@@ -287,6 +287,15 @@ impl Budget {
         Ok(Budget { calls })
     }
 
+    /// Returns warning messages for budget entries that match none of `call_names`.
+    pub fn unused_entries(&self, call_names: &[&str]) -> Vec<String> {
+        self.calls
+            .keys()
+            .filter(|pattern| !call_names.iter().any(|name| matches_pattern(pattern, name)))
+            .map(|pattern| format!("budget pattern `{pattern}` matches no call in the scenario"))
+            .collect()
+    }
+
     /// The caps for a call: its exact table if there is one, otherwise the
     /// matching pattern with the most literal text (`"*"` has none, so it comes
     /// last). `Err` holds two patterns that match equally well.

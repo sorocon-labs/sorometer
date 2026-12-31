@@ -112,6 +112,15 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Validate a scenario (and optional budget) without deploying or running contracts.
+    Check {
+        /// Scenario file.
+        #[arg(short, long)]
+        config: Option<PathBuf>,
+        /// A TOML file of per-call caps.
+        #[arg(long)]
+        budget: Option<PathBuf>,
+    },
 }
 
 /// Exit codes: 0 clean, 1 a check failed, 2 the run itself failed.
@@ -338,6 +347,68 @@ fn run(cli: Cli) -> Result<bool, String> {
                 path.display()
             );
             Ok(true)
+        }
+        Command::Check { config, budget } => {
+            let mut problems = Vec::new();
+            let config = match config {
+                Some(path) => Some(path),
+                None => match find_config_file() {
+                    Ok(path) => Some(path),
+                    Err(err) => {
+                        problems.push(err);
+                        None
+                    }
+                },
+            };
+
+            let scenario = match config {
+                Some(path) => match Scenario::load(&path) {
+                    Ok(s) => Some(s),
+                    Err(err) => {
+                        problems.push(err.to_string());
+                        None
+                    }
+                },
+                None => None,
+            };
+
+            if let Some(ref s) = scenario {
+                for contract in &s.contracts {
+                    let wasm = s.wasm_path(contract);
+                    if !wasm.is_file() {
+                        problems.push(format!(
+                            "contract `{}` wasm not found: {}",
+                            contract.name,
+                            wasm.display()
+                        ));
+                    }
+                }
+                for warning in s.warnings() {
+                    eprintln!("warning: {warning}");
+                }
+            }
+
+            if let Some(budget_path) = budget {
+                match read_budget(&budget_path) {
+                    Ok(parsed_budget) => {
+                        if let Some(ref s) = scenario {
+                            let call_names: Vec<&str> =
+                                s.calls.iter().map(|c| c.name.as_str()).collect();
+                            for warning in parsed_budget.unused_entries(&call_names) {
+                                eprintln!("warning: {warning}");
+                            }
+                        }
+                    }
+                    Err(err) => problems.push(err),
+                }
+            }
+
+            if problems.is_empty() {
+                println!("ok");
+                Ok(true)
+            } else {
+                Err(problems.join("\nerror: "))
+            }
         }
     }
 }

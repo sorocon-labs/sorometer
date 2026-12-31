@@ -501,3 +501,80 @@ fn example_and_starter_scenarios_have_no_unused_names() {
         assert!(scenario.warnings().is_empty(), "{}", path.display());
     }
 }
+
+#[test]
+fn check_validates_clean_scenario_and_warns_on_unused_budget_entry() {
+    let dir = scratch("check_ok");
+    let config = dir.join("sorometer.toml");
+    let budget = dir.join("budget.toml");
+    fs::write(&config, TRANSFER).unwrap();
+    fs::write(
+        &budget,
+        "[calls.transfer]\nfee = 1_000_000\n\n[calls.missing_call]\nfee = 500\n",
+    )
+    .unwrap();
+
+    let out = bin()
+        .args(["check", "-c"])
+        .arg(&config)
+        .arg("--budget")
+        .arg(&budget)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("budget pattern `missing_call` matches no call in the scenario"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_reports_all_missing_wasms_and_bad_budget_at_once_with_exit_2() {
+    let dir = scratch("check_errors");
+    let config = dir.join("sorometer.toml");
+    let budget = dir.join("budget.toml");
+    fs::write(
+        &config,
+        r#"
+[[contracts]]
+name = "one"
+wasm = "missing-one.wasm"
+
+[[contracts]]
+name = "two"
+wasm = "missing-two.wasm"
+
+[[calls]]
+name = "ping"
+contract = "one"
+function = "ping"
+"#,
+    )
+    .unwrap();
+    fs::write(&budget, "[calls.ping]\nunknown_metric = 10\n").unwrap();
+
+    let out = bin()
+        .args(["check", "-c"])
+        .arg(&config)
+        .arg("--budget")
+        .arg(&budget)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("missing-one.wasm"), "{stderr}");
+    assert!(stderr.contains("missing-two.wasm"), "{stderr}");
+    assert!(stderr.contains("unknown_metric"), "{stderr}");
+}
+
+#[test]
+fn check_rejects_bad_argument_syntax_with_exit_2() {
+    let dir = scratch("check_bad_arg");
+    let config = dir.join("sorometer.toml");
+    let bad = TRANSFER.replace("i128:100", "notatype:100");
+    fs::write(&config, bad).unwrap();
+
+    let out = bin().args(["check", "-c"]).arg(&config).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}

@@ -2,7 +2,7 @@
 
 ## Scenario file
 
-`sorometer.toml` is used by default. From the current directory, sorometer searches each parent for the file and stops at the repository root (a directory containing `.git`). It prints the selected file. Use `-c` to specify a path directly. Unknown keys are rejected, and every name and argument is checked before anything runs.
+`sorometer.toml` is used by default. From the current directory, sorometer searches each parent for the file and stops at the repository root (a directory containing `.git`). It prints the selected file. Use `-c` to specify a path directly. Unknown keys are rejected, and every name and argument is checked before anything runs. To validate a scenario and optional budget file without deploying or running contracts, run `sorometer check [-c sorometer.toml] [--budget budget.toml]` (exits `0` when valid, `2` on errors).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
