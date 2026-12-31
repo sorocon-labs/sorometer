@@ -70,6 +70,10 @@ pub struct Measurement {
     /// Informational only: excluded from `METRICS`, budgets and baselines.
     #[serde(default)]
     pub elapsed_ms: u64,
+    /// Short deterministic hash of the call's inputs (contract, function, args,
+    /// `repeat`, `advance_seconds`, `expect`). Excluded from `METRICS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs_hash: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +247,7 @@ pub(crate) mod fixtures {
                 ..Fee::default()
             },
             elapsed_ms: 0,
+            inputs_hash: None,
         }
     }
 

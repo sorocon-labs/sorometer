@@ -516,6 +516,18 @@ pub fn check(report: &Report, options: &CheckOptions) -> Vec<Finding> {
             if m.outcome != Outcome::Ok || before.outcome != Outcome::Ok {
                 continue;
             }
+            if let (Some(old_hash), Some(new_hash)) = (&before.inputs_hash, &m.inputs_hash) {
+                if old_hash != new_hash {
+                    out.push(finding(
+                        FindingKind::Warning,
+                        format!(
+                            "`{}` inputs changed since the baseline ({old_hash} -> {new_hash}); skipping regression check",
+                            m.name
+                        ),
+                    ));
+                    continue;
+                }
+            }
             for metric in METRICS {
                 let (old, new) = (metric.value(before), metric.value(m));
                 if new > old
@@ -1047,5 +1059,47 @@ instructions = 4
             let f = check_budget(&settled, &["swap_fast", "swap_slow", "send_fast"]);
             assert!(f.is_empty(), "{f:?}");
         }
+    }
+
+    #[test]
+    fn changed_inputs_hash_warns_and_skips_regression() {
+        let mut old = measurement("transfer", 1_000, 100);
+        old.inputs_hash = Some("1111111111111111".into());
+        let mut new = measurement("transfer", 10_000, 1_000);
+        new.inputs_hash = Some("2222222222222222".into());
+
+        let base = report(vec![old]);
+        let curr = report(vec![new]);
+        let findings = check(
+            &curr,
+            &CheckOptions {
+                baseline: Some(&base),
+                ..CheckOptions::default()
+            },
+        );
+        assert_eq!(failures(&findings), 0);
+        assert!(findings.iter().any(|f| {
+            f.kind == FindingKind::Warning
+                && f.message.contains("`transfer`")
+                && f.message.contains("inputs changed")
+        }));
+    }
+
+    #[test]
+    fn missing_inputs_hash_in_older_baseline_still_compares_regressions() {
+        let old = measurement("transfer", 1_000, 100);
+        let mut new = measurement("transfer", 10_000, 1_000);
+        new.inputs_hash = Some("2222222222222222".into());
+
+        let base = report(vec![old]);
+        let curr = report(vec![new]);
+        let findings = check(
+            &curr,
+            &CheckOptions {
+                baseline: Some(&base),
+                ..CheckOptions::default()
+            },
+        );
+        assert!(failures(&findings) > 0);
     }
 }

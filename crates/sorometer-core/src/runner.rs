@@ -223,6 +223,7 @@ fn measure(
                     resources: Resources::default(),
                     fee: Fee::default(),
                     elapsed_ms,
+                    inputs_hash: Some(call_inputs_hash(call)),
                 })
             }
         };
@@ -255,12 +256,81 @@ fn measure(
             temporary_entry_rent: fee.temporary_entry_rent,
         },
         elapsed_ms,
+        inputs_hash: Some(call_inputs_hash(call)),
     })
+}
+
+/// Computes a deterministic 64-bit FNV-1a hex hash of a call's inputs so
+/// baseline comparisons can detect when a scenario changed its arguments or
+/// configuration for the same call name.
+pub(crate) fn call_inputs_hash(call: &Call) -> String {
+    const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+    const FNV_PRIME: u64 = 0x100000001b3;
+    let mut hash = FNV_OFFSET;
+    let mut feed = |bytes: &[u8]| {
+        for &b in &(bytes.len() as u64).to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+    };
+    feed(call.contract.as_bytes());
+    feed(call.function.as_bytes());
+    feed(&(call.args.len() as u64).to_le_bytes());
+    for arg in &call.args {
+        feed(arg.as_bytes());
+    }
+    feed(&call.repeat.to_le_bytes());
+    feed(&call.advance_seconds.to_le_bytes());
+    let expect_tag = match call.expect {
+        Expect::Ok => b"ok".as_slice(),
+        Expect::Error => b"error".as_slice(),
+    };
+    feed(expect_tag);
+    feed(call.expect_error.as_deref().unwrap_or("").as_bytes());
+    format!("{hash:016x}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn call_inputs_hash_is_stable_and_sensitive_to_inputs() {
+        let base = Call {
+            name: "deposit".into(),
+            contract: "vault".into(),
+            function: "deposit".into(),
+            args: vec!["@alice".into(), "i128:100".into()],
+            repeat: 1,
+            advance_seconds: 0,
+            expect: Expect::Ok,
+            expect_error: None,
+        };
+        let h1 = call_inputs_hash(&base);
+        let h2 = call_inputs_hash(&base);
+        assert_eq!(h1, h2);
+        assert_eq!(h1.len(), 16);
+
+        let mut changed_args = base.clone();
+        changed_args.args = vec!["@alice".into(), "i128:1000".into()];
+        assert_ne!(h1, call_inputs_hash(&changed_args));
+
+        let mut changed_repeat = base.clone();
+        changed_repeat.repeat = 2;
+        assert_ne!(h1, call_inputs_hash(&changed_repeat));
+
+        let mut changed_advance = base.clone();
+        changed_advance.advance_seconds = 60;
+        assert_ne!(h1, call_inputs_hash(&changed_advance));
+
+        let mut changed_expect = base.clone();
+        changed_expect.expect = Expect::Error;
+        assert_ne!(h1, call_inputs_hash(&changed_expect));
+    }
 
     #[test]
     fn mainnet_limits_are_positive() {
