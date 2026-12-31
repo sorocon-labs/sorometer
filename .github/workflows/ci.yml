@@ -93,6 +93,7 @@ jobs:
         with:
           config: examples/sorometer.toml
           budget: examples/budget.toml
+          upload: "false"
       - name: Outputs on success
         env:
           FAILED: ${{ steps.sorometer.outputs.failed }}
@@ -117,6 +118,7 @@ jobs:
           config: examples/sorometer.toml
           budget: ${{ runner.temp }}/tight-budget.toml
           output: ${{ runner.temp }}/over-budget.json
+          upload: "false"
       - name: Outputs on failure
         env:
           OUTCOME: ${{ steps.over-budget.outcome }}
@@ -160,6 +162,7 @@ jobs:
           config: sorometer.toml
           budget: budget.toml
           output: sorometer-report.json
+          upload: "false"
       - name: The report was written in the working directory
         run: |
           test -s examples/sorometer-report.json
@@ -198,6 +201,7 @@ jobs:
         with:
           config: examples/sorometer.toml
           budget: examples/budget.toml
+          upload: "false"
       - name: Outputs on success
         env:
           FAILED: ${{ steps.sorometer.outputs.failed }}
@@ -215,6 +219,7 @@ jobs:
           config: examples/sorometer.toml
           budget: ${{ runner.temp }}/tight-budget.toml
           output: ${{ runner.temp }}/over-budget.json
+          upload: "false"
       - name: Outputs on failure
         env:
           OUTCOME: ${{ steps.over-budget.outcome }}

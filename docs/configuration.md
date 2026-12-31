@@ -195,6 +195,8 @@ Warnings do not change the exit code unless you pass `--deny-warnings` to `run` 
 | `budget` | none | Budget file |
 | `tolerance` | `5` | Allowed growth in percent |
 | `output` | `sorometer-report.json` | Where the JSON report is written |
+| `upload` | `true` | Upload the JSON report as a workflow artifact (even when the run fails); set to `false` to disable |
+| `artifact-name` | `sorometer-report` | Name of the uploaded report artifact when `upload` is `true` |
 | `args` | none | Extra `sorometer run` flags |
 
 `sorometer compare baseline.json current.json --budget budget.toml` applies the same per-call caps to saved report comparisons as `run --budget`.

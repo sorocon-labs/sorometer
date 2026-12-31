@@ -32,6 +32,12 @@ inputs:
   output:
     description: Where to write this run's JSON report
     default: sorometer-report.json
+  upload:
+    description: Upload the JSON report as a workflow artifact
+    default: "true"
+  artifact-name:
+    description: Name of the uploaded report artifact when upload is true
+    default: sorometer-report
   args:
     description: Extra arguments for `sorometer run`
     required: false
@@ -232,3 +238,12 @@ runs:
         if [ "$code" -eq 0 ]; then failed=false; else failed=true; fi
         { echo "failed=$failed"; echo "findings=$findings"; } >> "$GITHUB_OUTPUT"
         exit "$code"
+    - name: Upload report artifact
+      if: ${{ always() && inputs.upload == 'true' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.working-directory }}/${{ inputs.output }}
+        if-no-files-found: ignore
+        overwrite: true
