@@ -62,6 +62,9 @@ struct CheckArgs {
     /// Show how long each call took (in ms) in table and Markdown output.
     #[arg(long)]
     time: bool,
+    /// Append a total row summing each column over succeeded calls.
+    #[arg(long)]
+    totals: bool,
     /// Print only the findings, and nothing when every check passed. The exit
     /// code is unchanged. Ignored with `--format json`.
     #[arg(short, long)]
@@ -282,6 +285,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                     human_bytes: check.human,
                     sort_by,
                     show_time: check.time,
+                    show_totals: check.totals,
                 },
             ))
         }
@@ -315,6 +319,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                             human_bytes: check.human,
                             sort_by,
                             show_time: check.time,
+                            show_totals: check.totals,
                         },
                     )
                 },

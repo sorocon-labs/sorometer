@@ -27,6 +27,7 @@ pub struct RenderOptions {
     pub human_bytes: bool,
     pub sort_by: Option<Metric>,
     pub show_time: bool,
+    pub show_totals: bool,
 }
 
 const COLUMNS: [Metric; 6] = [
@@ -54,6 +55,10 @@ fn header(metric: Metric) -> &'static str {
 
 /// Groups digits in thousands: 1234567 -> "1,234,567".
 pub fn thousands(n: i64) -> String {
+    thousands_i128(i128::from(n))
+}
+
+fn thousands_i128(n: i128) -> String {
     let digits = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -69,11 +74,16 @@ pub fn thousands(n: i64) -> String {
     }
 }
 
+#[cfg(test)]
 fn human_size(n: i64) -> String {
+    human_size_i128(i128::from(n))
+}
+
+fn human_size_i128(n: i128) -> String {
     const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
     let magnitude = n.unsigned_abs();
     if magnitude < 1024 {
-        return format!("{} B", thousands(n));
+        return format!("{} B", thousands_i128(n));
     }
 
     let mut value = magnitude as f64;
@@ -87,15 +97,19 @@ fn human_size(n: i64) -> String {
 }
 
 fn value(metric: Metric, n: i64, human_bytes: bool) -> String {
+    value_i128(metric, i128::from(n), human_bytes)
+}
+
+fn value_i128(metric: Metric, n: i128, human_bytes: bool) -> String {
     if human_bytes
         && matches!(
             metric,
             Metric::MemBytes | Metric::ReadBytes | Metric::WriteBytes | Metric::EventsBytes
         )
     {
-        human_size(n)
+        human_size_i128(n)
     } else {
-        thousands(n)
+        thousands_i128(n)
     }
 }
 
@@ -103,7 +117,8 @@ fn value(metric: Metric, n: i64, human_bytes: bool) -> String {
 fn cell(report: &Report, metric: Metric, n: i64, human_bytes: bool) -> String {
     match metric.limit(&report.limits) {
         Some(limit) if limit > 0 => {
-            format!("{} ({}%)", value(metric, n, human_bytes), n * 100 / limit)
+            let pct = i128::from(n) * 100 / i128::from(limit);
+            format!("{} ({pct}%)", value(metric, n, human_bytes))
         }
         _ => value(metric, n, human_bytes),
     }
@@ -220,9 +235,62 @@ fn markdown_table(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
     out
 }
 
+fn totals_row(report: &Report, options: RenderOptions) -> (Vec<String>, usize) {
+    let mut sums = [0i128; COLUMNS.len()];
+    let mut total_ms: i128 = 0;
+    let mut failed = 0usize;
+
+    for m in &report.measurements {
+        match &m.outcome {
+            Outcome::Ok => {
+                for (i, &c) in COLUMNS.iter().enumerate() {
+                    sums[i] += i128::from(c.value(m));
+                }
+                total_ms += i128::from(m.elapsed_ms);
+            }
+            Outcome::Error { .. } => {
+                failed += 1;
+            }
+        }
+    }
+
+    let mut row = vec!["total".to_string()];
+    row.extend(
+        COLUMNS
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| value_i128(c, sums[i], options.human_bytes)),
+    );
+    if options.show_time {
+        row.push(thousands_i128(total_ms));
+    }
+    (row, failed)
+}
+
+fn totals_note(failed: usize) -> Option<String> {
+    if failed == 0 {
+        None
+    } else if failed == 1 {
+        Some("Note: total excludes 1 failed call.".to_string())
+    } else {
+        Some(format!("Note: total excludes {failed} failed calls."))
+    }
+}
+
 fn table(report: &Report, options: RenderOptions) -> String {
-    let mut out = aligned(&headers(options.show_time), &rows(report, options));
+    let mut table_rows = rows(report, options);
+    let failed_in_totals = if options.show_totals {
+        let (total, failed) = totals_row(report, options);
+        table_rows.push(total);
+        failed
+    } else {
+        0
+    };
+    let mut out = aligned(&headers(options.show_time), &table_rows);
     out.extend(errors(report));
+    if let Some(note) = totals_note(failed_in_totals) {
+        out.push(note);
+    }
     out.push(String::new());
     out.push(format!(
         "Percentages are of the per-transaction limit ({}).",
@@ -237,11 +305,23 @@ fn markdown_cell(text: &str) -> String {
 }
 
 fn markdown(report: &Report, options: RenderOptions) -> String {
-    let mut out = markdown_table(&headers(options.show_time), &rows(report, options));
+    let mut table_rows = rows(report, options);
+    let failed_in_totals = if options.show_totals {
+        let (total, failed) = totals_row(report, options);
+        table_rows.push(total);
+        failed
+    } else {
+        0
+    };
+    let mut out = markdown_table(&headers(options.show_time), &table_rows);
     let failed = errors(report);
     if !failed.is_empty() {
         out.push(String::new());
         out.extend(failed);
+    }
+    if let Some(note) = totals_note(failed_in_totals) {
+        out.push(String::new());
+        out.push(note);
     }
     out.push(String::new());
     out.push(format!(
@@ -310,6 +390,7 @@ pub fn render_sorted(
             human_bytes,
             sort_by,
             show_time: false,
+            show_totals: false,
         },
     )
 }
@@ -472,6 +553,7 @@ pub fn render_diff_sorted(
             human_bytes,
             sort_by,
             show_time: false,
+            show_totals: false,
         },
     )
 }
@@ -793,5 +875,59 @@ mod tests {
         assert!(diff.contains("Time (ms)"), "{diff}");
         assert!(diff.contains("1,234"), "{diff}");
         assert!(diff.contains("0 changed, 1 unchanged"), "{diff}");
+    }
+
+    #[test]
+    fn totals_row_only_appears_with_option_and_excludes_failed_calls() {
+        let mut failed = measurement("broken", 999, 999);
+        failed.outcome = Outcome::Error {
+            message: "trapped".into(),
+        };
+        let r = report(vec![
+            measurement("a", 1_000, 100),
+            failed,
+            measurement("b", 2_500, 250),
+        ]);
+
+        let without = render(&r, &[], Format::Table);
+        assert!(!without.contains("total"), "{without}");
+
+        let opts = RenderOptions {
+            show_totals: true,
+            ..RenderOptions::default()
+        };
+        let table_out = render_with_options(&r, &[], Format::Table, opts);
+        assert!(table_out.contains("total"), "{table_out}");
+        assert!(table_out.contains("3,500"), "{table_out}");
+        assert!(table_out.contains("350"), "{table_out}");
+        assert!(
+            table_out.contains("Note: total excludes 1 failed call."),
+            "{table_out}"
+        );
+
+        let md_out = render_with_options(&r, &[], Format::Markdown, opts);
+        assert!(md_out.contains("| total |"), "{md_out}");
+        assert!(md_out.contains("| 3,500 |"), "{md_out}");
+        assert!(
+            md_out.contains("Note: total excludes 1 failed call."),
+            "{md_out}"
+        );
+    }
+
+    #[test]
+    fn totals_row_does_not_overflow_i64() {
+        let half = i64::MAX / 2;
+        let r = report(vec![
+            measurement("one", half, half),
+            measurement("two", half, half),
+            measurement("three", half, half),
+        ]);
+        let opts = RenderOptions {
+            show_totals: true,
+            ..RenderOptions::default()
+        };
+        let out = render_with_options(&r, &[], Format::Table, opts);
+        let expected = thousands_i128(i128::from(half) * 3);
+        assert!(out.contains(&expected), "{out}");
     }
 }

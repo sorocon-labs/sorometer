@@ -5,6 +5,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
+- `report`, `cli`: `--totals` appends a `total` row to table and Markdown output summing each column over succeeded calls (using `i128` to avoid overflow) and noting any excluded failed calls (#102).
 - Environment variable expansion (`${VAR}`, `${VAR:-default}`, and `$${` for a literal `${`) in `contracts.wasm`, `contracts.constructor`, and `calls.args`, evaluated after TOML parsing.
 - Spell check job in CI using `typos` with an allow-list in `.typos.toml` for Soroban and project terms.
 - Test coverage job in CI: a table for each file in the job summary and an `lcov` artifact, without a minimum. `docs/modules/devx.md` explains how to run it locally.
