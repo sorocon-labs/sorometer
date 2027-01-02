@@ -5,6 +5,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
+- `sorometer run` and `sorometer compare` accept `--columns <metrics>` (for example `--columns instructions,read_bytes,fee`) to choose which metric columns appear in table and Markdown output, defaulting to the standard six columns; unknown metric names fail with exit code 2 and list valid metrics. Library users can set `RenderOptions::columns`.
 - Environment variable expansion (`${VAR}`, `${VAR:-default}`, and `$${` for a literal `${`) in `contracts.wasm`, `contracts.constructor`, and `calls.args`, evaluated after TOML parsing.
 - Spell check job in CI using `typos` with an allow-list in `.typos.toml` for Soroban and project terms.
 - Test coverage job in CI: a table for each file in the job summary and an `lcov` artifact, without a minimum. `docs/modules/devx.md` explains how to run it locally.
