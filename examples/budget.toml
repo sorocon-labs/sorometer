@@ -8,16 +8,16 @@ write_entries = 1
 
 [calls."notes put 4 KB"]
 write_bytes = 5_000
-fee = 3_000_000
+fee = 120_000_000
 
 # Each vault call also runs the token contract, so caps are higher than for
 # the single-contract examples above.
 [calls."vault deposit"]
 instructions = 1_000_000
 write_entries = 4
-fee = 4_000_000
+fee = 15_000_000
 
 [calls."vault withdraw"]
 instructions = 1_000_000
 write_entries = 4
-fee = 3_000_000
+fee = 5_000_000

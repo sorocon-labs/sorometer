@@ -90,8 +90,13 @@ pub fn run(scenario: &Scenario) -> Result<Report, RunError> {
     // Measure calls that would exceed the network limits instead of
     // aborting them; `sorometer_report::check` reports the overrun.
     env.cost_estimate().disable_resource_limits();
-    env.ledger().set_timestamp(scenario.ledger.timestamp);
-    env.ledger().set_sequence_number(scenario.ledger.sequence);
+    env.ledger().with_mut(|l| {
+        l.timestamp = scenario.ledger.timestamp;
+        l.sequence_number = scenario.ledger.sequence;
+        l.min_persistent_entry_ttl = scenario.ledger.min_persistent_entry_ttl;
+        l.min_temp_entry_ttl = scenario.ledger.min_temp_entry_ttl;
+        l.max_entry_ttl = scenario.ledger.max_entry_ttl;
+    });
 
     let mut names: HashMap<String, Address> = HashMap::new();
     for account in &scenario.accounts {
@@ -516,5 +521,56 @@ function = "no_such_function"
         for m in value["measurements"].as_array().unwrap() {
             assert!(m["elapsed_ms"].as_u64().is_some(), "{m}");
         }
+    }
+
+    #[test]
+    fn longer_min_persistent_ttl_increases_persistent_entry_rent() {
+        let scenario = |min_persistent_ttl: u32| {
+            Scenario::parse(&format!(
+                r#"
+accounts = ["alice", "bob"]
+
+[ledger]
+min_persistent_entry_ttl = {min_persistent_ttl}
+max_entry_ttl = 3_110_400
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+mint = {{ alice = 1_000_000 }}
+
+[[calls]]
+name = "transfer"
+contract = "usdc"
+function = "transfer"
+args = ["@alice", "@bob", "i128:250"]
+"#
+            ))
+            .unwrap()
+        };
+
+        // Transferring to `bob` creates a new persistent balance entry. The
+        // Stellar Asset Contract bumps balances to 30 days (518,400 ledgers),
+        // so comparing 4,096 against the mainnet default (2,073,600) isolates
+        // the longer initial TTL.
+        let short = run(&scenario(4_096)).unwrap();
+        let long = run(&scenario(2_073_600)).unwrap();
+
+        let short_m = short.get("transfer").unwrap();
+        let long_m = long.get("transfer").unwrap();
+        assert_eq!(short_m.outcome, Outcome::Ok);
+        assert_eq!(long_m.outcome, Outcome::Ok);
+        assert!(
+            long_m.fee.persistent_entry_rent > short_m.fee.persistent_entry_rent,
+            "expected higher persistent rent with longer min TTL: long={} short={}",
+            long_m.fee.persistent_entry_rent,
+            short_m.fee.persistent_entry_rent
+        );
+        assert!(
+            long_m.fee.total > short_m.fee.total,
+            "expected higher total fee with longer min TTL: long={} short={}",
+            long_m.fee.total,
+            short_m.fee.total
+        );
     }
 }
