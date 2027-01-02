@@ -2,6 +2,7 @@
 //! baseline or budget, and exit non-zero when something grew too much.
 
 use std::{
+    collections::HashSet,
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -90,6 +91,9 @@ enum Command {
         /// Warn when a measured value is below its budget cap by more than this share, in percent (1-100).
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
         max_headroom: Option<u32>,
+        /// Show and check only these calls (repeatable; every call still runs to preserve ledger state).
+        #[arg(long, value_name = "NAME")]
+        only: Vec<String>,
         #[command(flatten)]
         check: CheckArgs,
     },
@@ -244,6 +248,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             budget,
             allow_errors,
             max_headroom,
+            only,
             check,
         } => {
             let format = format_of(&check.format)?;
@@ -253,17 +258,39 @@ fn run(cli: Cli) -> Result<bool, String> {
                 None => find_config_file()?,
             };
             let scenario = Scenario::load(&config).map_err(|e| e.to_string())?;
+            let only_set: HashSet<&str> = only.iter().map(String::as_str).collect();
+            let known_calls: HashSet<&str> =
+                scenario.calls.iter().map(|c| c.name.as_str()).collect();
+            for name in &only {
+                if !known_calls.contains(name.as_str()) {
+                    return Err(format!("--only names unknown call `{name}`"));
+                }
+            }
             for warning in scenario.warnings() {
                 eprintln!("warning: {warning}");
             }
-            let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
+            let mut report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
+            if !only_set.is_empty() {
+                report
+                    .measurements
+                    .retain(|m| only_set.contains(m.name.as_str()));
+            }
             if let Some(path) = &output {
                 let json = serde_json::to_string_pretty(&report).expect("reports always serialize");
                 fs::write(path, json + "\n")
                     .map_err(|e| format!("can't write {}: {e}", path.display()))?;
             }
-            let baseline = baseline.as_ref().map(read_report).transpose()?;
-            let budget = budget.as_deref().map(read_budget).transpose()?;
+            let mut baseline = baseline.as_ref().map(read_report).transpose()?;
+            if let Some(base) = baseline.as_mut().filter(|_| !only_set.is_empty()) {
+                base.measurements
+                    .retain(|m| only_set.contains(m.name.as_str()));
+            }
+            let mut budget = budget.as_deref().map(read_budget).transpose()?;
+            if let Some(b) = budget.as_mut().filter(|_| !only_set.is_empty()) {
+                b.calls.retain(|call, _| {
+                    !known_calls.contains(call.as_str()) || only_set.contains(call.as_str())
+                });
+            }
             let options = CheckOptions {
                 budget: budget.as_ref(),
                 baseline: baseline.as_ref(),
