@@ -12,7 +12,7 @@ use clap::{Parser, Subcommand};
 use sorometer_core::Scenario;
 use sorometer_report::{
     check, render_diff_with_options, render_findings, render_with_options, Budget, CheckOptions,
-    Finding, FindingKind, Format, Metric, RenderOptions, Report, METRICS,
+    Finding, FindingKind, Format, Limits, Metric, RenderOptions, Report, METRICS,
 };
 
 mod color;
@@ -84,6 +84,9 @@ enum Command {
         /// A TOML file of per-call caps.
         #[arg(long)]
         budget: Option<PathBuf>,
+        /// Per-transaction network limits: `mainnet` or a TOML file.
+        #[arg(long, default_value = "mainnet", value_name = "mainnet|FILE")]
+        limits: String,
         /// Report failing calls without failing the run.
         #[arg(long)]
         allow_errors: bool,
@@ -136,6 +139,12 @@ fn read_budget(path: &Path) -> Result<Budget, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
     Budget::parse(&text).map_err(|e| format!("{} {e}", path.display()))
+}
+
+fn read_limits(path: &Path) -> Result<Limits, String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("can't read {}: {e}", path.display()))?;
+    Limits::parse(&text, &path.display().to_string()).map_err(|e| format!("{} {e}", path.display()))
 }
 
 fn find_config_file() -> Result<PathBuf, String> {
@@ -242,12 +251,18 @@ fn run(cli: Cli) -> Result<bool, String> {
             output,
             baseline,
             budget,
+            limits,
             allow_errors,
             max_headroom,
             check,
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
+            let custom_limits = if limits == "mainnet" {
+                None
+            } else {
+                Some(read_limits(Path::new(&limits))?)
+            };
             let config = match config {
                 Some(path) => path,
                 None => find_config_file()?,
@@ -256,7 +271,10 @@ fn run(cli: Cli) -> Result<bool, String> {
             for warning in scenario.warnings() {
                 eprintln!("warning: {warning}");
             }
-            let report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
+            let mut report = sorometer_core::run(&scenario).map_err(|e| e.to_string())?;
+            if let Some(custom) = custom_limits {
+                report.limits = custom;
+            }
             if let Some(path) = &output {
                 let json = serde_json::to_string_pretty(&report).expect("reports always serialize");
                 fs::write(path, json + "\n")

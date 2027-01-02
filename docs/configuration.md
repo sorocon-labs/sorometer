@@ -137,6 +137,31 @@ Caps can be plain integers or strings with units:
 | `events_bytes` | Size of contract events emitted |
 | `fee` | Estimated fee in stroops |
 
+## Limits file
+
+By default, `sorometer run` checks calls against the Stellar Mainnet per-transaction limits snapshot built into `soroban-sdk` (`--limits mainnet`). To check against Testnet, Futurenet, or tighter team-specific limits, pass `--limits <file.toml>` with the fields of `Limits`:
+
+```toml
+source = "Stellar Testnet" # optional; defaults to the file path
+instructions = 400_000_000
+mem_bytes = 41_943_040
+disk_read_entries = 200
+write_entries = 200
+ledger_entries = 400
+disk_read_bytes = 200_000
+write_bytes = 132_096
+contract_events_size_bytes = 16_384
+```
+
+You can inspect a live network's current values with the Stellar CLI:
+
+```bash
+stellar network settings --network testnet
+stellar network settings --network mainnet
+```
+
+The report records `limits` (including `source`), table and Markdown percentages are computed against those limits, and baseline comparisons warn if the baseline was measured with a different `limits.source`.
+
 ## Editor support
 
 `schemas/` has a JSON Schema for each file. With one, an editor completes keys, shows what they mean, and marks a wrong key, type or unit while you type. Put this line at the top of the file:
@@ -168,7 +193,7 @@ A schema checks each value by itself. Whether a name is defined, an argument fit
 
 | Check | Fails when | Flag |
 |---|---|---|
-| Network limits | A metric exceeds the Mainnet per-transaction limit. A warning at `--warn-at` percent (80) | `--warn-at` |
+| Network limits | A metric exceeds the per-transaction limit (`mainnet` by default, or a custom file via `--limits`). A warning at `--warn-at` percent (80) | `--limits`, `--warn-at` |
 | Budget | A metric exceeds its cap. Optional `--max-headroom <pct>` warns when a measured value is below its cap by more than `<pct>`% (including `*` wildcard caps) | `--budget` on `run` or `compare`, `--max-headroom` |
 | Baseline | Fails if a metric grows more than `--tolerance` percent (5); warns to refresh the baseline if it drops by more than twice that tolerance | `--baseline`, `--tolerance` |
 | Errors | A call failed unexpectedly | `--allow-errors` turns this into a warning |

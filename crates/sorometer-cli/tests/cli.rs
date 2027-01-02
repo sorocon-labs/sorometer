@@ -501,3 +501,91 @@ fn example_and_starter_scenarios_have_no_unused_names() {
         assert!(scenario.warnings().is_empty(), "{}", path.display());
     }
 }
+
+#[test]
+fn custom_limits_file_is_used_for_checks_percentages_and_report() {
+    let dir = scratch("custom-limits");
+    let config = dir.join("sorometer.toml");
+    let tight = dir.join("tight-limits.toml");
+    let generous = dir.join("generous-limits.toml");
+    let report_path = dir.join("report.json");
+    fs::write(&config, TRANSFER).unwrap();
+
+    fs::write(
+        &tight,
+        r#"
+source = "Custom tight limits"
+instructions = 100
+mem_bytes = 41_943_040
+disk_read_entries = 200
+write_entries = 200
+ledger_entries = 400
+disk_read_bytes = 200_000
+write_bytes = 132_096
+contract_events_size_bytes = 16_384
+"#,
+    )
+    .unwrap();
+
+    let out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--limits"])
+        .arg(&tight)
+        .args(["-o"])
+        .arg(&report_path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("over the network limit of 100"), "{stdout}");
+    assert!(stdout.contains("Custom tight limits"), "{stdout}");
+
+    let saved =
+        sorometer_report::Report::from_json(&fs::read_to_string(&report_path).unwrap()).unwrap();
+    assert_eq!(saved.limits.source, "Custom tight limits");
+    assert_eq!(saved.limits.instructions, 100);
+
+    fs::write(
+        &generous,
+        r#"
+source = "Custom generous limits"
+instructions = 400_000_000
+mem_bytes = 41_943_040
+disk_read_entries = 200
+write_entries = 200
+ledger_entries = 400
+disk_read_bytes = 200_000
+write_bytes = 132_096
+contract_events_size_bytes = 16_384
+"#,
+    )
+    .unwrap();
+
+    let ok = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--limits"])
+        .arg(&generous)
+        .output()
+        .unwrap();
+    let ok_stdout = String::from_utf8_lossy(&ok.stdout);
+    assert!(ok.status.success(), "{ok_stdout}");
+    assert!(ok_stdout.contains("Custom generous limits"), "{ok_stdout}");
+
+    let mainnet = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--limits", "mainnet"])
+        .output()
+        .unwrap();
+    assert!(mainnet.status.success());
+
+    let missing = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--limits", "does-not-exist.toml"])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+}
