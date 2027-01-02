@@ -177,6 +177,27 @@
     "LedgerSpec": {
       "type": "object",
       "properties": {
+        "max_entry_ttl": {
+          "description": "Maximum TTL in ledgers for any entry.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 3110400,
+          "minimum": 1
+        },
+        "min_persistent_entry_ttl": {
+          "description": "Minimum TTL in ledgers for new persistent entries.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 2073600,
+          "minimum": 1
+        },
+        "min_temp_entry_ttl": {
+          "description": "Minimum TTL in ledgers for new temporary entries.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 17280,
+          "minimum": 1
+        },
         "sequence": {
           "description": "Ledger sequence at the start.",
           "type": "integer",

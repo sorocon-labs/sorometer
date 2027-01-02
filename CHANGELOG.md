@@ -5,6 +5,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
+- `[ledger]` now supports `min_persistent_entry_ttl`, `min_temp_entry_ttl`, and `max_entry_ttl`, defaulting to Stellar Mainnet values (`2_073_600`, `17_280`, and `3_110_400` ledgers) and applied before contracts are deployed.
 - Environment variable expansion (`${VAR}`, `${VAR:-default}`, and `$${` for a literal `${`) in `contracts.wasm`, `contracts.constructor`, and `calls.args`, evaluated after TOML parsing.
 - Spell check job in CI using `typos` with an allow-list in `.typos.toml` for Soroban and project terms.
 - Test coverage job in CI: a table for each file in the job summary and an `lcov` artifact, without a minimum. `docs/modules/devx.md` explains how to run it locally.
@@ -31,6 +32,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - `sorometer run` warns on stderr about each account, token or contract that nothing in the scenario uses. The exit code does not change. Library users get `Scenario::warnings`.
 
 ### Changed
+- Default ledger TTL settings now match Stellar Mainnet instead of `soroban-sdk`'s test defaults (`4096` / `16` / `6_312_000`), so estimated fees for calls that create new persistent or temporary ledger entries are higher and reflect Mainnet rent.
 - The GitHub Action downloads and SHA-256-verifies the prebuilt release binary for the runner's OS and architecture when run from a release tag (`v*`), falling back to `cargo install` when unavailable.
 - Baseline checks suggest refreshing the baseline when a metric drops by more than twice the configured tolerance.
 - `sorometer --version` names the soroban-sdk it was built with: `sorometer 0.1.0 (soroban-sdk 30.0.0)`.

@@ -47,14 +47,77 @@ pub struct LedgerSpec {
     /// Ledger sequence at the start.
     #[serde(default = "LedgerSpec::default_sequence")]
     pub sequence: u32,
+    /// Minimum TTL in ledgers for new persistent entries.
+    #[serde(default = "LedgerSpec::default_min_persistent_entry_ttl")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub min_persistent_entry_ttl: u32,
+    /// Minimum TTL in ledgers for new temporary entries.
+    #[serde(default = "LedgerSpec::default_min_temp_entry_ttl")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub min_temp_entry_ttl: u32,
+    /// Maximum TTL in ledgers for any entry.
+    #[serde(default = "LedgerSpec::default_max_entry_ttl")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub max_entry_ttl: u32,
 }
 
 impl LedgerSpec {
+    // Stellar Mainnet state archival TTL settings (from `stellar network
+    // settings --network mainnet` and https://lab.stellar.org/network-limits,
+    // documented at
+    // https://developers.stellar.org/docs/learn/encyclopedia/storage/state-archival):
+    // - min_persistent_entry_ttl: 2,073,600 ledgers (~120 days at 5s/ledger)
+    // - min_temp_entry_ttl: 17,280 ledgers (~1 day at 5s/ledger)
+    // - max_entry_ttl: 3,110,400 ledgers (~180 days at 5s/ledger)
+    pub const DEFAULT_MIN_PERSISTENT_ENTRY_TTL: u32 = 2_073_600;
+    pub const DEFAULT_MIN_TEMP_ENTRY_TTL: u32 = 17_280;
+    pub const DEFAULT_MAX_ENTRY_TTL: u32 = 3_110_400;
+
     fn default_timestamp() -> u64 {
         1_700_000_000
     }
     fn default_sequence() -> u32 {
         1_000
+    }
+    fn default_min_persistent_entry_ttl() -> u32 {
+        Self::DEFAULT_MIN_PERSISTENT_ENTRY_TTL
+    }
+    fn default_min_temp_entry_ttl() -> u32 {
+        Self::DEFAULT_MIN_TEMP_ENTRY_TTL
+    }
+    fn default_max_entry_ttl() -> u32 {
+        Self::DEFAULT_MAX_ENTRY_TTL
+    }
+
+    fn validate(&self) -> Result<(), ScenarioError> {
+        if self.min_persistent_entry_ttl == 0 {
+            return Err(ScenarioError::InvalidLedgerTtl(
+                "min_persistent_entry_ttl must be at least 1".into(),
+            ));
+        }
+        if self.min_temp_entry_ttl == 0 {
+            return Err(ScenarioError::InvalidLedgerTtl(
+                "min_temp_entry_ttl must be at least 1".into(),
+            ));
+        }
+        if self.max_entry_ttl == 0 {
+            return Err(ScenarioError::InvalidLedgerTtl(
+                "max_entry_ttl must be at least 1".into(),
+            ));
+        }
+        if self.min_persistent_entry_ttl > self.max_entry_ttl {
+            return Err(ScenarioError::InvalidLedgerTtl(format!(
+                "min_persistent_entry_ttl ({}) cannot exceed max_entry_ttl ({})",
+                self.min_persistent_entry_ttl, self.max_entry_ttl
+            )));
+        }
+        if self.min_temp_entry_ttl > self.max_entry_ttl {
+            return Err(ScenarioError::InvalidLedgerTtl(format!(
+                "min_temp_entry_ttl ({}) cannot exceed max_entry_ttl ({})",
+                self.min_temp_entry_ttl, self.max_entry_ttl
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -63,6 +126,9 @@ impl Default for LedgerSpec {
         LedgerSpec {
             timestamp: Self::default_timestamp(),
             sequence: Self::default_sequence(),
+            min_persistent_entry_ttl: Self::default_min_persistent_entry_ttl(),
+            min_temp_entry_ttl: Self::default_min_temp_entry_ttl(),
+            max_entry_ttl: Self::default_max_entry_ttl(),
         }
     }
 }
@@ -325,6 +391,8 @@ pub enum ScenarioError {
     ZeroRepeat(String),
     #[error("the scenario has no calls")]
     NoCalls,
+    #[error("ledger: {0}")]
+    InvalidLedgerTtl(String),
     #[error("call `{0}`: expect_error needs the call to fail, so it can't be combined with expect = \"ok\"")]
     ExpectErrorWithOk(String),
     #[error("call `{0}`: expect_error is empty; give the text the failure message must contain")]
@@ -445,6 +513,7 @@ impl Scenario {
     }
 
     fn validate(&self) -> Result<(), ScenarioError> {
+        self.ledger.validate()?;
         if self.calls.is_empty() {
             return Err(ScenarioError::NoCalls);
         }
@@ -1213,5 +1282,74 @@ args = ["@alice"]
             warnings(&text.replace("@alice", "string:@alice")),
             ["account `alice` is defined but nothing in the scenario uses it"]
         );
+    }
+
+    #[test]
+    fn ledger_ttl_defaults_match_mainnet() {
+        let scenario = Scenario::parse(
+            r#"
+accounts = ["alice"]
+[[tokens]]
+name = "usdc"
+admin = "alice"
+[[calls]]
+name = "decimals"
+contract = "usdc"
+function = "decimals"
+"#,
+        )
+        .unwrap();
+        assert_eq!(scenario.ledger.min_persistent_entry_ttl, 2_073_600);
+        assert_eq!(scenario.ledger.min_temp_entry_ttl, 17_280);
+        assert_eq!(scenario.ledger.max_entry_ttl, 3_110_400);
+    }
+
+    #[test]
+    fn ledger_ttl_rejects_zero_and_min_above_max() {
+        let parse = |ledger: &str| {
+            Scenario::parse(&format!(
+                r#"
+accounts = ["alice"]
+[ledger]
+{ledger}
+[[tokens]]
+name = "usdc"
+admin = "alice"
+[[calls]]
+name = "decimals"
+contract = "usdc"
+function = "decimals"
+"#
+            ))
+        };
+
+        for (ledger, expected) in [
+            ("min_persistent_entry_ttl = 0", "min_persistent_entry_ttl"),
+            ("min_temp_entry_ttl = 0", "min_temp_entry_ttl"),
+            ("max_entry_ttl = 0", "max_entry_ttl"),
+            (
+                "min_persistent_entry_ttl = 500\nmax_entry_ttl = 400",
+                "min_persistent_entry_ttl (500) cannot exceed max_entry_ttl (400)",
+            ),
+            (
+                "min_temp_entry_ttl = 500\nmin_persistent_entry_ttl = 100\nmax_entry_ttl = 400",
+                "min_temp_entry_ttl (500) cannot exceed max_entry_ttl (400)",
+            ),
+            (
+                "max_entry_ttl = 1_000",
+                "min_persistent_entry_ttl (2073600) cannot exceed max_entry_ttl (1000)",
+            ),
+        ] {
+            let err = parse(ledger).unwrap_err().to_string();
+            assert!(err.contains(expected), "{ledger}: {err}");
+        }
+
+        // Equal min and max is valid.
+        let ok =
+            parse("min_persistent_entry_ttl = 100\nmin_temp_entry_ttl = 100\nmax_entry_ttl = 100")
+                .unwrap();
+        assert_eq!(ok.ledger.min_persistent_entry_ttl, 100);
+        assert_eq!(ok.ledger.min_temp_entry_ttl, 100);
+        assert_eq!(ok.ledger.max_entry_ttl, 100);
     }
 }
