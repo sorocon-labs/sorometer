@@ -49,6 +49,64 @@ pub struct Limits {
     pub contract_events_size_bytes: u32,
 }
 
+/// Why a custom limits TOML file could not be read.
+#[derive(Debug, Error)]
+pub enum LimitsError {
+    #[error("limits file: {0}")]
+    Parse(#[from] toml::de::Error),
+    #[error("limits file: `{field}` must not be negative (got {value})")]
+    NegativeLimit { field: &'static str, value: i64 },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLimits {
+    source: Option<String>,
+    instructions: i64,
+    mem_bytes: i64,
+    disk_read_entries: u32,
+    write_entries: u32,
+    ledger_entries: u32,
+    disk_read_bytes: u32,
+    write_bytes: u32,
+    contract_events_size_bytes: u32,
+}
+
+impl Limits {
+    /// Parses a TOML file listing per-transaction limits. If `source` is
+    /// omitted or blank, `default_source` is recorded on the returned `Limits`.
+    pub fn parse(text: &str, default_source: &str) -> Result<Limits, LimitsError> {
+        let raw: RawLimits = toml::from_str(text)?;
+        if raw.instructions < 0 {
+            return Err(LimitsError::NegativeLimit {
+                field: "instructions",
+                value: raw.instructions,
+            });
+        }
+        if raw.mem_bytes < 0 {
+            return Err(LimitsError::NegativeLimit {
+                field: "mem_bytes",
+                value: raw.mem_bytes,
+            });
+        }
+        let source = raw
+            .source
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| default_source.to_string());
+        Ok(Limits {
+            source,
+            instructions: raw.instructions,
+            mem_bytes: raw.mem_bytes,
+            disk_read_entries: raw.disk_read_entries,
+            write_entries: raw.write_entries,
+            ledger_entries: raw.ledger_entries,
+            disk_read_bytes: raw.disk_read_bytes,
+            write_bytes: raw.write_bytes,
+            contract_events_size_bytes: raw.contract_events_size_bytes,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Outcome {
@@ -329,5 +387,56 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("is not a sorometer report"), "{err}");
+    }
+
+    #[test]
+    fn limits_parse_accepts_explicit_and_default_source() {
+        let toml = r#"
+instructions = 100_000_000
+mem_bytes = 20_000_000
+disk_read_entries = 100
+write_entries = 50
+ledger_entries = 150
+disk_read_bytes = 100_000
+write_bytes = 64_000
+contract_events_size_bytes = 8_192
+"#;
+        let defaulted = Limits::parse(toml, "testnet.toml").unwrap();
+        assert_eq!(defaulted.source, "testnet.toml");
+        assert_eq!(defaulted.instructions, 100_000_000);
+        assert_eq!(defaulted.mem_bytes, 20_000_000);
+        assert_eq!(defaulted.write_entries, 50);
+
+        let with_source = format!("source = \"Stellar Testnet\"\n{toml}");
+        let named = Limits::parse(&with_source, "testnet.toml").unwrap();
+        assert_eq!(named.source, "Stellar Testnet");
+    }
+
+    #[test]
+    fn limits_parse_rejects_unknown_fields_and_negative_values() {
+        let valid = r#"
+instructions = 100
+mem_bytes = 100
+disk_read_entries = 10
+write_entries = 10
+ledger_entries = 20
+disk_read_bytes = 100
+write_bytes = 100
+contract_events_size_bytes = 100
+"#;
+        let unknown = format!("{valid}extra_field = 1\n");
+        assert!(Limits::parse(&unknown, "limits.toml").is_err());
+
+        let neg_insns = valid.replace("instructions = 100", "instructions = -1");
+        let err = Limits::parse(&neg_insns, "limits.toml")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("instructions"), "{err}");
+
+        let neg_mem = valid.replace("mem_bytes = 100", "mem_bytes = -5");
+        let err = Limits::parse(&neg_mem, "limits.toml")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("mem_bytes"), "{err}");
     }
 }
