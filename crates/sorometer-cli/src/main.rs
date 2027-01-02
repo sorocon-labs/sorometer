@@ -59,6 +59,9 @@ struct CheckArgs {
     /// Sort table and Markdown rows by a metric, largest first (JSON keeps scenario order).
     #[arg(long)]
     sort: Option<String>,
+    /// Comma-separated metric names to show as columns in table and Markdown output.
+    #[arg(long, value_name = "METRICS")]
+    columns: Option<String>,
     /// Show how long each call took (in ms) in table and Markdown output.
     #[arg(long)]
     time: bool,
@@ -182,6 +185,24 @@ fn sort_of(name: Option<&str>) -> Result<Option<Metric>, String> {
     }
 }
 
+fn columns_of(raw: Option<&str>) -> Result<Option<Vec<Metric>>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let valid = METRICS.map(Metric::name).join(", ");
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let name = part.trim();
+        if name.is_empty() {
+            return Err(format!("empty column name in `--columns` (valid: {valid})"));
+        }
+        let metric = Metric::from_name(name)
+            .ok_or_else(|| format!("unknown column `{name}` (valid: {valid})"))?;
+        out.push(metric);
+    }
+    Ok(Some(out))
+}
+
 /// Prints the rendered output, or with `--quiet` only the findings, and
 /// returns whether every check passed. With `deny_warnings`, any warning
 /// counts as a failure.
@@ -248,6 +269,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
+            let columns = columns_of(check.columns.as_deref())?;
             let config = match config {
                 Some(path) => path,
                 None => find_config_file()?,
@@ -282,6 +304,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                     human_bytes: check.human,
                     sort_by,
                     show_time: check.time,
+                    columns,
                 },
             ))
         }
@@ -293,6 +316,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let format = format_of(&check.format)?;
             let sort_by = sort_of(check.sort.as_deref())?;
+            let columns = columns_of(check.columns.as_deref())?;
             let baseline = read_report(&baseline)?;
             let current = read_report(&current)?;
             let budget = budget.as_deref().map(read_budget).transpose()?;
@@ -315,6 +339,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                             human_bytes: check.human,
                             sort_by,
                             show_time: check.time,
+                            columns,
                         },
                     )
                 },

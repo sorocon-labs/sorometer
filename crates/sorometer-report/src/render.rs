@@ -22,11 +22,13 @@ impl Format {
 
 /// Options that control table and Markdown rendering. JSON output always
 /// retains raw values and scenario order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RenderOptions {
     pub human_bytes: bool,
     pub sort_by: Option<Metric>,
     pub show_time: bool,
+    /// Metric columns to display; `None` uses the default set of columns.
+    pub columns: Option<Vec<Metric>>,
 }
 
 const COLUMNS: [Metric; 6] = [
@@ -37,6 +39,10 @@ const COLUMNS: [Metric; 6] = [
     Metric::EventsBytes,
     Metric::Fee,
 ];
+
+fn columns(options: &RenderOptions) -> &[Metric] {
+    options.columns.as_deref().unwrap_or(&COLUMNS)
+}
 
 fn header(metric: Metric) -> &'static str {
     match metric {
@@ -129,8 +135,9 @@ fn elapsed_cell(elapsed_ms: u64) -> String {
     thousands(i64::try_from(elapsed_ms).unwrap_or(i64::MAX))
 }
 
-fn rows(report: &Report, options: RenderOptions) -> Vec<Vec<String>> {
-    let blank_cols = COLUMNS.len() + usize::from(options.show_time);
+fn rows(report: &Report, options: &RenderOptions) -> Vec<Vec<String>> {
+    let cols = columns(options);
+    let blank_cols = cols.len() + usize::from(options.show_time);
     ordered_measurements(report, options.sort_by)
         .into_iter()
         .map(|m| {
@@ -138,8 +145,7 @@ fn rows(report: &Report, options: RenderOptions) -> Vec<Vec<String>> {
             match &m.outcome {
                 Outcome::Ok => {
                     row.extend(
-                        COLUMNS
-                            .iter()
+                        cols.iter()
                             .map(|&c| cell(report, c, c.value(m), options.human_bytes)),
                     );
                     if options.show_time {
@@ -168,9 +174,9 @@ fn errors(report: &Report) -> Vec<String> {
         .collect()
 }
 
-fn headers(show_time: bool) -> Vec<String> {
+fn headers(cols: &[Metric], show_time: bool) -> Vec<String> {
     let mut h = vec!["Call".to_string()];
-    h.extend(COLUMNS.iter().map(|&c| header(c).to_string()));
+    h.extend(cols.iter().map(|&c| header(c).to_string()));
     if show_time {
         h.push("Time (ms)".to_string());
     }
@@ -220,8 +226,11 @@ fn markdown_table(headers: &[String], rows: &[Vec<String>]) -> Vec<String> {
     out
 }
 
-fn table(report: &Report, options: RenderOptions) -> String {
-    let mut out = aligned(&headers(options.show_time), &rows(report, options));
+fn table(report: &Report, options: &RenderOptions) -> String {
+    let mut out = aligned(
+        &headers(columns(options), options.show_time),
+        &rows(report, options),
+    );
     out.extend(errors(report));
     out.push(String::new());
     out.push(format!(
@@ -236,8 +245,11 @@ fn markdown_cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
 }
 
-fn markdown(report: &Report, options: RenderOptions) -> String {
-    let mut out = markdown_table(&headers(options.show_time), &rows(report, options));
+fn markdown(report: &Report, options: &RenderOptions) -> String {
+    let mut out = markdown_table(
+        &headers(columns(options), options.show_time),
+        &rows(report, options),
+    );
     let failed = errors(report);
     if !failed.is_empty() {
         out.push(String::new());
@@ -310,6 +322,7 @@ pub fn render_sorted(
             human_bytes,
             sort_by,
             show_time: false,
+            columns: None,
         },
     )
 }
@@ -325,8 +338,8 @@ pub fn render_with_options(
         Format::Json => {
             return serde_json::to_string_pretty(report).expect("reports always serialize")
         }
-        Format::Table => table(report, options),
-        Format::Markdown => markdown(report, options),
+        Format::Table => table(report, &options),
+        Format::Markdown => markdown(report, &options),
     };
     push_findings(&mut out, findings, format);
     out
@@ -361,12 +374,13 @@ fn change(metric: Metric, old: i64, new: i64, human_bytes: bool) -> String {
 fn diff_rows(
     baseline: &Report,
     current: &Report,
-    options: RenderOptions,
+    options: &RenderOptions,
 ) -> (Vec<Vec<String>>, String) {
-    let blank_cols = COLUMNS.len() + usize::from(options.show_time);
+    let cols = columns(options);
+    let blank_cols = cols.len() + usize::from(options.show_time);
     let blank = || std::iter::repeat_n("-".to_string(), blank_cols);
     let values = |m: &crate::model::Measurement| {
-        let mut row: Vec<String> = COLUMNS
+        let mut row: Vec<String> = cols
             .iter()
             .map(|&c| value(c, c.value(m), options.human_bytes))
             .collect();
@@ -394,8 +408,7 @@ fn diff_rows(
                 }
                 row.push(m.name.clone());
                 row.extend(
-                    COLUMNS
-                        .iter()
+                    cols.iter()
                         .map(|&c| change(c, c.value(before), c.value(m), options.human_bytes)),
                 );
                 if options.show_time {
@@ -472,6 +485,7 @@ pub fn render_diff_sorted(
             human_bytes,
             sort_by,
             show_time: false,
+            columns: None,
         },
     )
 }
@@ -484,11 +498,15 @@ pub fn render_diff_with_options(
     format: Format,
     options: RenderOptions,
 ) -> String {
-    let (rows, summary) = diff_rows(baseline, current, options);
+    if format == Format::Json {
+        return render_with_options(current, findings, format, options);
+    }
+    let cols = columns(&options);
+    let (rows, summary) = diff_rows(baseline, current, &options);
     let mut lines = match format {
-        Format::Json => return render_with_options(current, findings, format, options),
-        Format::Table => aligned(&headers(options.show_time), &rows),
-        Format::Markdown => markdown_table(&headers(options.show_time), &rows),
+        Format::Json => unreachable!(),
+        Format::Table => aligned(&headers(cols, options.show_time), &rows),
+        Format::Markdown => markdown_table(&headers(cols, options.show_time), &rows),
     };
     let failed = errors(current);
     if !failed.is_empty() && format == Format::Markdown {
@@ -777,11 +795,11 @@ mod tests {
             show_time: true,
             ..RenderOptions::default()
         };
-        let timed_table = render_with_options(&r, &[], Format::Table, opts);
+        let timed_table = render_with_options(&r, &[], Format::Table, opts.clone());
         assert!(timed_table.contains("Time (ms)"), "{timed_table}");
         assert!(timed_table.contains("1,234"), "{timed_table}");
 
-        let timed_md = render_with_options(&r, &[], Format::Markdown, opts);
+        let timed_md = render_with_options(&r, &[], Format::Markdown, opts.clone());
         assert!(timed_md.contains("| Time (ms) |"), "{timed_md}");
         assert!(timed_md.contains("| 1,234 |"), "{timed_md}");
 
@@ -793,5 +811,47 @@ mod tests {
         assert!(diff.contains("Time (ms)"), "{diff}");
         assert!(diff.contains("1,234"), "{diff}");
         assert!(diff.contains("0 changed, 1 unchanged"), "{diff}");
+    }
+
+    #[test]
+    fn custom_columns_render_any_metric_in_table_markdown_and_diff() {
+        let mut m = measurement("call", 10_000, 500);
+        m.resources.disk_read_entries = 4;
+        m.resources.disk_read_bytes = 2_048;
+        m.resources.write_entries = 2;
+        let r = report(vec![m]);
+
+        let opts = RenderOptions {
+            columns: Some(vec![
+                Metric::ReadEntries,
+                Metric::ReadBytes,
+                Metric::WriteEntries,
+                Metric::Fee,
+            ]),
+            ..RenderOptions::default()
+        };
+
+        let table = render_with_options(&r, &[], Format::Table, opts.clone());
+        assert!(table.contains("Disk reads"), "{table}");
+        assert!(table.contains("Read bytes"), "{table}");
+        assert!(table.contains("Writes"), "{table}");
+        assert!(table.contains("Fee (stroops)"), "{table}");
+        assert!(!table.contains("CPU instructions"), "{table}");
+        assert!(!table.contains("Memory"), "{table}");
+        assert!(table.contains("2,048 (1%)"), "{table}");
+
+        let md = render_with_options(&r, &[], Format::Markdown, opts.clone());
+        assert!(
+            md.starts_with("| Call | Disk reads | Read bytes | Writes | Fee (stroops) |"),
+            "{md}"
+        );
+
+        let base = report(vec![measurement("call", 10_000, 400)]);
+        let diff = render_diff_with_options(&base, &r, &[], Format::Markdown, opts);
+        assert!(
+            diff.starts_with("| Call | Disk reads | Read bytes | Writes | Fee (stroops) |"),
+            "{diff}"
+        );
+        assert!(diff.contains("400 -> 500 (+25.0%)"), "{diff}");
     }
 }

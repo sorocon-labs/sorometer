@@ -501,3 +501,62 @@ fn example_and_starter_scenarios_have_no_unused_names() {
         assert!(scenario.warnings().is_empty(), "{}", path.display());
     }
 }
+
+#[test]
+fn columns_flag_selects_metrics_and_rejects_unknown_names() {
+    let dir = scratch("columns-flag");
+    let config = dir.join("sorometer.toml");
+    let report = dir.join("report.json");
+    fs::write(&config, TRANSFER).unwrap();
+
+    let out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["-o"])
+        .arg(&report)
+        .args([
+            "--columns",
+            "instructions,read_bytes,fee",
+            "--format",
+            "markdown",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.starts_with("| Call | CPU instructions | Read bytes | Fee (stroops) |"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Memory"), "{stdout}");
+
+    let cmp = bin()
+        .arg("compare")
+        .arg(&report)
+        .arg(&report)
+        .args([
+            "--columns",
+            "read_entries,write_entries",
+            "--format",
+            "markdown",
+        ])
+        .output()
+        .unwrap();
+    let cmp_stdout = String::from_utf8_lossy(&cmp.stdout);
+    assert!(cmp.status.success(), "{cmp_stdout}");
+    assert!(
+        cmp_stdout.starts_with("| Call | Disk reads | Writes |"),
+        "{cmp_stdout}"
+    );
+
+    let bad = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--columns", "instructions,bogus"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert!(stderr.contains("bogus"), "{stderr}");
+    assert!(stderr.contains("read_bytes"), "{stderr}");
+}
