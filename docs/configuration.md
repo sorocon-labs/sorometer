@@ -163,6 +163,7 @@ A schema checks each value by itself. Whether a name is defined, an argument fit
 | `--human` | off | Use binary units (`KiB`, `MiB`, and so on) for byte metrics in table and Markdown output. JSON remains raw |
 | `--sort <metric>` | scenario order | Order table and Markdown rows by a metric, largest first (for example `--sort fee`). JSON keeps scenario order |
 | `--time` | off | Show how long each measured call took (`Time (ms)`) in table and Markdown output; always included in JSON as `elapsed_ms` |
+| `--only <name>` | all calls | Filter `run` output and checks to the named calls (repeatable). Every call still runs so shared ledger state is preserved; unknown names fail with exit code 2 |
 
 ## Checks
 

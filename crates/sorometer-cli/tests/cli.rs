@@ -501,3 +501,86 @@ fn example_and_starter_scenarios_have_no_unused_names() {
         assert!(scenario.warnings().is_empty(), "{}", path.display());
     }
 }
+
+#[test]
+fn only_filters_output_and_checks_while_running_all_calls() {
+    let dir = scratch("only-flag");
+    let config = dir.join("sorometer.toml");
+    let budget = dir.join("budget.toml");
+
+    // `spend` transfers from bob, which only succeeds if `seed` ran first.
+    fs::write(
+        &config,
+        r#"
+accounts = ["alice", "bob"]
+
+[[tokens]]
+name = "usdc"
+admin = "alice"
+mint = { alice = 1_000_000 }
+
+[[calls]]
+name = "seed"
+contract = "usdc"
+function = "transfer"
+args = ["@alice", "@bob", "i128:500"]
+
+[[calls]]
+name = "spend"
+contract = "usdc"
+function = "transfer"
+args = ["@bob", "@alice", "i128:200"]
+"#,
+    )
+    .unwrap();
+
+    // `seed` would fail its budget cap if checked.
+    fs::write(
+        &budget,
+        r#"
+[calls.seed]
+instructions = 1
+
+[calls.spend]
+instructions = 50_000_000
+"#,
+    )
+    .unwrap();
+
+    let out = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--budget"])
+        .arg(&budget)
+        .args(["--only", "spend", "--deny-warnings"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("spend"), "{stdout}");
+    assert!(!stdout.contains("seed"), "{stdout}");
+
+    // Repeatable `--only` shows both listed calls.
+    let both = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--only", "seed", "--only", "spend"])
+        .output()
+        .unwrap();
+    let both_stdout = String::from_utf8_lossy(&both.stdout);
+    assert!(both.status.success(), "{both_stdout}");
+    assert!(both_stdout.contains("seed"), "{both_stdout}");
+    assert!(both_stdout.contains("spend"), "{both_stdout}");
+
+    // Unknown call name exits with code 2.
+    let unknown = bin()
+        .args(["run", "-c"])
+        .arg(&config)
+        .args(["--only", "missing_call"])
+        .output()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(2));
+    let unknown_stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(unknown_stderr.contains("missing_call"), "{unknown_stderr}");
+}
